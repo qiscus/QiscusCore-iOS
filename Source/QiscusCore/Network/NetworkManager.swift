@@ -1025,6 +1025,48 @@ extension NetworkManager : URLSessionDownloadDelegate {
         }
     }
     
+    /// get the Phoenix socket token (GET api/v2/mobile/realtime_token).
+    /// `onError` also gets the HTTP status (nil without a response): 404 means the app is no
+    /// longer on phoenix / both.
+    func getRealtimeToken(onSuccess: @escaping (String) -> Void, onError: @escaping (QError, Int?) -> Void) {
+        fetchRealtimeToken(route: .realtimeToken, onSuccess: onSuccess, onError: onError)
+    }
+
+    /// get the Phoenix room token (GET api/v2/mobile/realtime_room_token?room_id=<id>)
+    func getRealtimeRoomToken(roomId: String, onSuccess: @escaping (String) -> Void, onError: @escaping (QError) -> Void) {
+        fetchRealtimeToken(route: .realtimeRoomToken(roomId: roomId), onSuccess: onSuccess, onError: { error, _ in
+            onError(error)
+        })
+    }
+
+    /// Never log the response of this call, it carries the token.
+    private func fetchRealtimeToken(route: APIClient, onSuccess: @escaping (String) -> Void, onError: @escaping (QError, Int?) -> Void) {
+        clientRouter.request(route) { (data, response, error) in
+            if let error = error {
+                onError(QError(message: error.localizedDescription), (response as? HTTPURLResponse)?.statusCode)
+                return
+            }
+            guard let response = response as? HTTPURLResponse else {
+                onError(QError(message: "Please check your network connection."), nil)
+                return
+            }
+            switch self.handleNetworkResponse(response, data: data) {
+            case .success:
+                guard let responseData = data else {
+                    onError(QError(message: NetworkResponse.noData.rawValue), response.statusCode)
+                    return
+                }
+                if let token = RealtimeTokenParser.parseToken(from: responseData) {
+                    onSuccess(token)
+                } else {
+                    onError(QError(message: RealtimeTokenParser.tokenNotFoundMessage), response.statusCode)
+                }
+            case .failure(let errorMessage):
+                onError(QError(message: errorMessage), response.statusCode)
+            }
+        }
+    }
+
     /// get mqtt data
     ///
     /// - Parameter completion: @escaping when success get user profile, return Optional(MQTTModel) and Optional(String error)

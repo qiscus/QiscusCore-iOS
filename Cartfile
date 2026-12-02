@@ -1,2 +1,3 @@
-github "qiscus/QiscusRealtime-iOS" "carthage-support-xcode14"
+# TESTING ONLY - switch to the released tag before release (was: "carthage-support-xcode14")
+github "qiscus/QiscusRealtime-iOS" "feature/phoenix-realtime-transport"
 github "SwiftyJSON/SwiftyJSON" ~> 5.0
