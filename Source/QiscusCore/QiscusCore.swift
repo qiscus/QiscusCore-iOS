@@ -8,9 +8,10 @@
 
 import Foundation
 import UIKit
+import QiscusRealtime
 
 public class QiscusCore: NSObject {
-    public static let qiscusCoreVersionNumber:String = "1.14.17"
+    public static let qiscusCoreVersionNumber:String = "1.15.0"
     class var bundle:Bundle{
         get{
             let podBundle = Bundle(for: QiscusCore.self)
@@ -73,9 +74,13 @@ public class QiscusCore: NSObject {
                     if reachable.isReachable {
                         
                         DispatchQueue.main.asyncAfter(deadline: .now()+3, execute: {
-                            if QiscusCore.hasSetupUser() && ConfigManager.shared.isConnectedMqtt == false && QiscusCore.enableRealtime == true {
+                            if QiscusCore.hasSetupUser() && ConfigManager.shared.isConnectedMqtt == false && QiscusCore.isRealtimeEnabled == true {
                                //connection internet = true
-                               if let user = QiscusCore.getProfile() {
+                               if let user = QiscusCore.getProfile(), QiscusCore.realtime.canReconnectWithoutNewMQTTClient {
+                                   // Phoenix modes: Phoenix reconnects by itself and a connected MQTT
+                                   // client (both) must not be replaced by retryConnect's setup
+                                   QiscusCore.realtime.connect(username: user.email, password: user.token)
+                               } else if let user = QiscusCore.getProfile() {
                                    // connect qiscus realtime server
                                    QiscusCore.retryConnect { (success) in
                                        if success == true{
@@ -112,7 +117,41 @@ public class QiscusCore: NSObject {
     public static var enableAutoRefreshToken : Bool = true
     public static var enableRefreshToken : Bool = false
     public static var isConfigLoaded : Bool = false
-    
+    /// Realtime fields of /config. They are written from the /config callback (main queue)
+    /// and read from the realtime threads, so they live behind `realtimeConfigLock` and are
+    /// always replaced together (see applyRealtimeConfig).
+    struct RealtimeConfigState {
+        /// Realtime transport from /config (mqtt | both | phoenix). Default mqtt.
+        var transport : QiscusRealtimeTransportMode = .mqtt
+        /// Phoenix websocket url from /config (valid wss:// only, otherwise empty).
+        var url : String = ""
+        /// True once /config answered (first load or a reload): until then `transport` is
+        /// only the mqtt default.
+        var fromServer : Bool = false
+    }
+    private static let realtimeConfigLock = NSLock()
+    private static var realtimeConfigStorage = RealtimeConfigState()
+    /// Consistent copy of the realtime fields of /config. Thread safe. Read it once when more
+    /// than one field is needed, so they all come from the same /config answer.
+    static var realtimeConfig : RealtimeConfigState {
+        realtimeConfigLock.lock()
+        defer { realtimeConfigLock.unlock() }
+        return realtimeConfigStorage
+    }
+    static var realtimeTransport : QiscusRealtimeTransportMode { return realtimeConfig.transport }
+    static var realtimeURL : String { return realtimeConfig.url }
+    static var realtimeConfigFromServer : Bool { return realtimeConfig.fromServer }
+
+    /// Effective realtime switch. `enableRealtime` keeps the server value (it is what the
+    /// MQTT broker follows); only a "phoenix" app, for which the server forces
+    /// enable_realtime=false, is realtime when its Phoenix url is valid.
+    static var isRealtimeEnabled : Bool {
+        let config = QiscusCore.realtimeConfig
+        return RealtimeTransportSelector.isRealtimeEnabled(serverEnableRealtime: QiscusCore.enableRealtime,
+                                                           configured: config.transport,
+                                                           url: config.url)
+    }
+
     public static var fromSetupWithCustomServer : Bool = false
     public static var reconnectCounter : Int = 0
     public static var maxDayPeriodicClearLocalDB : Int = 7 //by default 7 days
@@ -325,6 +364,64 @@ public class QiscusCore: NSObject {
         return formatter.string(from: Date())
     }
     
+    /// Keeps only the realtime transport fields of /config. Shared by the first
+    /// config load and the reload triggered by a Phoenix `transport_changed`.
+    class func applyRealtimeConfig(_ appConfig: AppConfigModel) {
+        let state = RealtimeConfigState(transport: appConfig.realtimeTransport,
+                                        url: appConfig.realtimeURL,
+                                        fromServer: true)
+        realtimeConfigLock.lock()
+        realtimeConfigStorage = state
+        realtimeConfigLock.unlock()
+    }
+
+    /// Broker part of /config, applied again on a reload: a transport change flips
+    /// enable_realtime and the broker (an app on "phoenix" gets broker_url
+    /// "realtime-disabled.invalid" and an empty broker_lb_url, an app moving to "both"
+    /// gets its real broker back). Same rules as the first load in getAppConfig().
+    class func applyBrokerConfig(_ appConfig: AppConfigModel) {
+        QiscusCore.enableRealtime = appConfig.enableRealtime
+        guard let oldConfig = config.server else { return }
+        var newBrokerLBURL : String? = oldConfig.brokerLBUrl
+        var newBrokerURL : String? = oldConfig.realtimeURL
+        if appConfig.brokerLBURL != "" {
+            if let brokerLB = oldConfig.brokerLBUrl, brokerLB.range(of: appConfig.brokerLBURL) == nil {
+                newBrokerLBURL = appConfig.brokerLBURL
+            }
+        }
+        if appConfig.brokerURL != "" {
+            if let brokerURL = oldConfig.realtimeURL, brokerURL.range(of: appConfig.brokerURL) == nil {
+                newBrokerURL = appConfig.brokerURL
+            }
+        }
+        if newBrokerLBURL != oldConfig.brokerLBUrl || newBrokerURL != oldConfig.realtimeURL {
+            config.server = QiscusServer(url: oldConfig.url, realtimeURL: newBrokerURL, realtimePort: 1885, brokerLBUrl: newBrokerLBURL)
+        }
+    }
+
+    /// Reloads /config and re-selects the realtime transport. One attempt; called only through
+    /// RealtimeManager.requestConfigReload (throttle + retries). Keeps the current config and
+    /// connections when the request fails, and also when the answer has no known
+    /// realtime_transport ("unknown" from an sdk-api pod without its route table, or missing):
+    /// that answer is reported as a failed attempt, so the caller's retry / throttle asks again.
+    class func reloadRealtimeConfig(completion: ((Bool) -> Void)? = nil) {
+        network.getAppConfig(onSuccess: { (appConfig) in
+            guard RealtimeTransportSelector.reloadAppliesConfig(transportKnown: appConfig.realtimeTransportKnown) else {
+                QiscusLogger.errorPrint("reload config for realtime transport ignored, realtime_transport is unknown or missing")
+                completion?(false)
+                return
+            }
+            applyBrokerConfig(appConfig)
+            applyRealtimeConfig(appConfig)
+            // the switch may report a connection state: same queue as the MQTT callbacks
+            DispatchQueue.main.async { realtime.configReloaded() }
+            completion?(true)
+        }, onError: { (error) in
+            QiscusLogger.errorPrint("failed to reload config for realtime transport, \(error.message)")
+            completion?(false)
+        })
+    }
+
     private class func getAppConfig(){
         network.getAppConfig(onSuccess: { (appConfig) in
             QiscusCore.enableEventReport = appConfig.enableEventReport
@@ -333,7 +430,8 @@ public class QiscusCore: NSObject {
             QiscusCore.enableSyncEvent = appConfig.enableSyncEvent
             QiscusCore.enableAutoRefreshToken = appConfig.autoRefreshToken
             QiscusCore.enableRefreshToken = appConfig.enableRefreshToken
-            
+            QiscusCore.applyRealtimeConfig(appConfig)
+
             QiscusCore.isConfigLoaded = true
             NotificationCenter.default.post(name: NSNotification.Name("QiscusCoreConfigLoaded"), object: nil)
             
@@ -398,7 +496,11 @@ public class QiscusCore: NSObject {
             if QiscusCore.isLogined {
                 self.checkExpiredToken()
             }
-            
+
+            // switch transport when connect() already ran before the config arrived
+            // (main queue: the switch may report a connection state, like the MQTT callbacks)
+            DispatchQueue.main.async { realtime.configReloaded() }
+
             self.eventdelegate?.onDebugEvent("InitQiscus-getAppConfig()", message: "finish load getAppConfig \(QiscusLogger.getDateTime())")
             
         }) { (error) in
@@ -445,16 +547,10 @@ public class QiscusCore: NSObject {
                     
                     var relativeDate = ""
                     
-                    if #available(iOS 13.0, *) {
-                        let formatter = RelativeDateTimeFormatter()
-                        formatter.unitsStyle = .full
-                        let components = formatter.calendar.dateComponents([.year, .month, .day], from: date)
-                        relativeDate = formatter.localizedString(for: date, relativeTo: Date())
-                    } else {
-                        if date < Date()  {
-                            relativeDate = "was expired"
-                        }
-                    }
+                    let formatter = RelativeDateTimeFormatter()
+                    formatter.unitsStyle = .full
+                    let components = formatter.calendar.dateComponents([.year, .month, .day], from: date)
+                    relativeDate = formatter.localizedString(for: date, relativeTo: Date())
                     
                     
                     if Calendar.current.isDateInToday(date) || Calendar.current.isDateInYesterday(date) || Calendar.current.isDateInTomorrow(date) ||
@@ -733,8 +829,11 @@ public class QiscusCore: NSObject {
         commentRouter.cancel()
         userRouter.cancel()
         
+        // before the offline publish: stops every reconnect path (a failed offline publish
+        // would otherwise reconnect MQTT / Phoenix right before the disconnect below)
+        QiscusCore.realtime.resetForLogout()
         QiscusCore.shared.publishOnlinePresence(isOnline: false)
-        
+
         // clear room and comment
         QiscusCore.database.clear()
         // clear config
@@ -1470,6 +1569,8 @@ public class QiscusCore: NSObject {
             QiscusCore.network.refreshUserToken(userId: userID, refreshToken: refreshUserToken) { success in
                 DispatchQueue.main.async {
                     QiscusCore.realtime.subcribeCommentUpdateComemntNotification()
+                    // phoenix / both: user:me is bound to the old token, rebuild the Phoenix client
+                    QiscusCore.realtime.userTokenChanged()
                 }
                
                 
@@ -1530,6 +1631,8 @@ public class QiscusCore: NSObject {
             QiscusCore.network.refreshUserToken(userId: userID, refreshToken: refreshUserToken) { success in
                 DispatchQueue.main.async {
                     QiscusCore.realtime.subcribeCommentUpdateComemntNotification()
+                    // phoenix / both: user:me is bound to the old token, rebuild the Phoenix client
+                    QiscusCore.realtime.userTokenChanged()
                 }
                
                 

@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/qiscus/QiscusRealtime-iOS.git",
       "state" : {
-        "revision" : "3f196b68cf26607a584fe3cfaeff6a31f52b2c72",
-        "version" : "1.9.0"
+        "revision" : "5de78dd0e751522d1676071ecc78772f49828301",
+        "version" : "1.10.0"
       }
     },
     {

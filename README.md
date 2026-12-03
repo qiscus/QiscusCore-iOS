@@ -18,7 +18,7 @@ To integrate QiscusCore into your Xcode project using CocoaPods, specify it in y
 
 ```ruby
 source 'https://github.com/CocoaPods/Specs.git'
-platform :ios, '10.0'
+platform :ios, '13.0'
 use_frameworks!
 
 target '<Your Target Name>' do
@@ -88,6 +88,19 @@ QiscusCore.login(withIdentityToken: identityToken, completion: { (result, error)
     }
 })
 ```
+
+
+## Realtime transport
+
+The realtime transport is chosen per app by the server (`realtime_transport` in `/config`), no code change is needed:
+
+| Transport | Messages, status, typing | Presence, custom events | Channel room comments |
+|-----------|--------------------------|-------------------------|-----------------------|
+| `mqtt` (default, also for an unknown value) | MQTT | MQTT | MQTT |
+| `both` | Phoenix (falls back to MQTT for the session when Phoenix fails 3 times in a row before its first successful join) | MQTT | MQTT |
+| `phoenix` | Phoenix | not available (no-op) | not realtime, they arrive through the periodic sync |
+
+Typing is published on both transports in `both`. In `phoenix` there is no MQTT fallback: while Phoenix is reconnecting, or when the realtime url is missing, messages arrive through the periodic sync. Requires iOS 13 or later.
 
 
 ## Docs

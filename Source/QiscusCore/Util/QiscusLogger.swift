@@ -69,7 +69,10 @@ class QiscusLogger {
         
         let urlAsString = request.url?.absoluteString ?? ""
         var responseMessage = ""
-        if let responseData = response {
+        if RealtimeAPI.isTokenURL(request.url) {
+            // realtime token endpoints: never log the token
+            responseMessage = "<redacted>"
+        } else if let responseData = response {
             responseMessage = responseData.toJsonString()
         }
         let logOutput = """

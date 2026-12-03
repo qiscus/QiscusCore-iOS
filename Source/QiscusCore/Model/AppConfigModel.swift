@@ -8,6 +8,7 @@
 
 import Foundation
 import SwiftyJSON
+import QiscusRealtime
 
 public class AppConfigModel {
     public var baseURL : String = ""
@@ -22,7 +23,15 @@ public class AppConfigModel {
     public var enableSyncEvent : Bool = false
     public var autoRefreshToken: Bool = true
     public var enableRefreshToken: Bool = false
-    
+    /// Realtime transport from /config (`realtime_transport`): mqtt (default), both or phoenix.
+    public var realtimeTransport: QiscusRealtimeTransportMode = .mqtt
+    /// Phoenix websocket url from /config (`realtime_url`). Only a valid wss:// url is kept, otherwise empty.
+    public var realtimeURL: String = ""
+    /// True when `realtime_transport` was one of mqtt | both | phoenix. False when it is missing,
+    /// not a string, or "unknown" (sdk-api pod without its route table): a config reload does not
+    /// apply such an answer (RealtimeTransportSelector.reloadAppliesConfig).
+    public var realtimeTransportKnown: Bool = false
+
     init(json: JSON) {
         self.baseURL  = json["base_url"].string ?? ""
         self.brokerLBURL  = json["broker_lb_url"].string ?? ""
@@ -36,5 +45,11 @@ public class AppConfigModel {
         self.enableSyncEvent = json["enable_sync_event"].bool ?? false
         self.autoRefreshToken = json["auto_refresh_token"].bool ?? true
         self.enableRefreshToken = json["enable_refresh_token"].bool ?? false
+        // SwiftyJSON `.string` is nil for a non string value, which `from` maps to mqtt
+        let realtime = RealtimeTransportSelector.parseConfig(transport: json["realtime_transport"].string,
+                                                             url: json["realtime_url"].string)
+        self.realtimeTransport = realtime.transport
+        self.realtimeURL = realtime.url
+        self.realtimeTransportKnown = realtime.known
     }
 }
