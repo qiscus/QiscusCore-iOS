@@ -20,6 +20,15 @@
       }
     },
     {
+      "identity" : "qiscusrealtime-ios",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/qiscus/QiscusRealtime-iOS.git",
+      "state" : {
+        "revision" : "5de78dd0e751522d1676071ecc78772f49828301",
+        "version" : "1.10.0"
+      }
+    },
+    {
       "identity" : "starscream",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/daltoniam/Starscream.git",

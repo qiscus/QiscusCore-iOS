@@ -1760,8 +1760,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/qiscus/QiscusRealtime-iOS.git";
 			requirement = {
-				branch = "feature/phoenix-realtime-transport";
-				kind = branch;
+				kind = exactVersion;
+				version = 1.10.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
