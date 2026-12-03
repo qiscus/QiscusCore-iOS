@@ -11,7 +11,7 @@ import UIKit
 import QiscusRealtime
 
 public class QiscusCore: NSObject {
-    public static let qiscusCoreVersionNumber:String = "1.14.17"
+    public static let qiscusCoreVersionNumber:String = "1.15.0"
     class var bundle:Bundle{
         get{
             let podBundle = Bundle(for: QiscusCore.self)
