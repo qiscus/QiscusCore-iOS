@@ -190,6 +190,46 @@ class RealtimeConfigParsingTests: XCTestCase {
     }
 }
 
+// MARK: - /config realtime state (thread safety)
+
+class RealtimeConfigStateTests: XCTestCase {
+
+    override func tearDown() {
+        // shared state: back to the mqtt default for the other tests
+        QiscusCore.applyRealtimeConfig(AppConfigModel(json: JSON(parseJSON: "{}")))
+        super.tearDown()
+    }
+
+    /// applyRealtimeConfig runs on the /config callback thread while the realtime threads read
+    /// the fields: a reader must never see the transport of one answer with the url of another.
+    func testConcurrentApplyAndReadKeepFieldsTogether() {
+        let phoenix = AppConfigModel(json: JSON(parseJSON: "{\"realtime_transport\":\"phoenix\",\"realtime_url\":\"wss://realtime.qiscus.com\"}"))
+        let mqtt = AppConfigModel(json: JSON(parseJSON: "{\"realtime_transport\":\"mqtt\"}"))
+        XCTAssertEqual(phoenix.realtimeTransport, .phoenix)
+        XCTAssertFalse(phoenix.realtimeURL.isEmpty)
+        XCTAssertEqual(mqtt.realtimeURL, "")
+
+        let counterLock = NSLock()
+        var mismatches = 0
+        DispatchQueue.concurrentPerform(iterations: 4000) { i in
+            if i % 2 == 0 {
+                QiscusCore.applyRealtimeConfig(i % 4 == 0 ? phoenix : mqtt)
+            } else {
+                let state = QiscusCore.realtimeConfig
+                let consistent = (state.transport == .phoenix && state.url == phoenix.realtimeURL)
+                    || (state.transport == .mqtt && state.url.isEmpty)
+                if !consistent {
+                    counterLock.lock()
+                    mismatches += 1
+                    counterLock.unlock()
+                }
+            }
+        }
+        XCTAssertEqual(mismatches, 0)
+        XCTAssertTrue(QiscusCore.realtimeConfigFromServer)
+    }
+}
+
 // MARK: - realtime token response parsing
 
 class RealtimeTokenParserTests: XCTestCase {

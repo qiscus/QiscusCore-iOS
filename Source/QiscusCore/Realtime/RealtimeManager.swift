@@ -152,8 +152,9 @@ class RealtimeManager {
     }
 
     private func configuredEffectiveMode() -> QiscusRealtimeTransportMode {
-        return RealtimeTransportSelector.effectiveMode(configured: QiscusCore.realtimeTransport,
-                                                       url: QiscusCore.realtimeURL,
+        let config = QiscusCore.realtimeConfig
+        return RealtimeTransportSelector.effectiveMode(configured: config.transport,
+                                                       url: config.url,
                                                        fellBack: fellBackToMQTT)
     }
 
@@ -1933,6 +1934,7 @@ extension RealtimeManager {
     /// Thread safe.
     func requestConfigReload(trigger: RealtimeManagerRules.ConfigReloadTrigger) {
         let now = Date().timeIntervalSince1970
+        let config = QiscusCore.realtimeConfig
         let attemptId: Int? = locked {
             // not connected (or logged out): connect() reads the config anyway
             guard wantsConnection, !isStopped else { return nil }
@@ -1941,8 +1943,8 @@ extension RealtimeManager {
                 now: now,
                 lastReloadAt: lastConfigReloadAt,
                 inFlight: isReloadingConfig,
-                configuredMode: QiscusCore.realtimeTransport,
-                configFromServer: QiscusCore.realtimeConfigFromServer)
+                configuredMode: config.transport,
+                configFromServer: config.fromServer)
             switch decision {
             case .skip:
                 return nil

@@ -117,21 +117,39 @@ public class QiscusCore: NSObject {
     public static var enableAutoRefreshToken : Bool = true
     public static var enableRefreshToken : Bool = false
     public static var isConfigLoaded : Bool = false
-    /// Realtime transport from /config (mqtt | both | phoenix). Default mqtt.
-    static var realtimeTransport : QiscusRealtimeTransportMode = .mqtt
-    /// Phoenix websocket url from /config (valid wss:// only, otherwise empty).
-    static var realtimeURL : String = ""
-    /// True once /config answered (first load or a reload): until then `realtimeTransport` is
-    /// only the mqtt default, so the foreground reload also runs for it.
-    static var realtimeConfigFromServer : Bool = false
+    /// Realtime fields of /config. They are written from the /config callback (main queue)
+    /// and read from the realtime threads, so they live behind `realtimeConfigLock` and are
+    /// always replaced together (see applyRealtimeConfig).
+    struct RealtimeConfigState {
+        /// Realtime transport from /config (mqtt | both | phoenix). Default mqtt.
+        var transport : QiscusRealtimeTransportMode = .mqtt
+        /// Phoenix websocket url from /config (valid wss:// only, otherwise empty).
+        var url : String = ""
+        /// True once /config answered (first load or a reload): until then `transport` is
+        /// only the mqtt default.
+        var fromServer : Bool = false
+    }
+    private static let realtimeConfigLock = NSLock()
+    private static var realtimeConfigStorage = RealtimeConfigState()
+    /// Consistent copy of the realtime fields of /config. Thread safe. Read it once when more
+    /// than one field is needed, so they all come from the same /config answer.
+    static var realtimeConfig : RealtimeConfigState {
+        realtimeConfigLock.lock()
+        defer { realtimeConfigLock.unlock() }
+        return realtimeConfigStorage
+    }
+    static var realtimeTransport : QiscusRealtimeTransportMode { return realtimeConfig.transport }
+    static var realtimeURL : String { return realtimeConfig.url }
+    static var realtimeConfigFromServer : Bool { return realtimeConfig.fromServer }
 
     /// Effective realtime switch. `enableRealtime` keeps the server value (it is what the
     /// MQTT broker follows); only a "phoenix" app, for which the server forces
     /// enable_realtime=false, is realtime when its Phoenix url is valid.
     static var isRealtimeEnabled : Bool {
+        let config = QiscusCore.realtimeConfig
         return RealtimeTransportSelector.isRealtimeEnabled(serverEnableRealtime: QiscusCore.enableRealtime,
-                                                           configured: QiscusCore.realtimeTransport,
-                                                           url: QiscusCore.realtimeURL)
+                                                           configured: config.transport,
+                                                           url: config.url)
     }
 
     public static var fromSetupWithCustomServer : Bool = false
@@ -349,9 +367,12 @@ public class QiscusCore: NSObject {
     /// Keeps only the realtime transport fields of /config. Shared by the first
     /// config load and the reload triggered by a Phoenix `transport_changed`.
     class func applyRealtimeConfig(_ appConfig: AppConfigModel) {
-        QiscusCore.realtimeTransport = appConfig.realtimeTransport
-        QiscusCore.realtimeURL = appConfig.realtimeURL
-        QiscusCore.realtimeConfigFromServer = true
+        let state = RealtimeConfigState(transport: appConfig.realtimeTransport,
+                                        url: appConfig.realtimeURL,
+                                        fromServer: true)
+        realtimeConfigLock.lock()
+        realtimeConfigStorage = state
+        realtimeConfigLock.unlock()
     }
 
     /// Broker part of /config, applied again on a reload: a transport change flips

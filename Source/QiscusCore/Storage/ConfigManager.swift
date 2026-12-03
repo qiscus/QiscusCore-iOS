@@ -117,7 +117,22 @@ public class ConfigManager : NSObject {
         }
     }
     
-    var server      : QiscusServer?     = nil
+    /// Written on the main queue (setup, /config load and reload) and read from the router
+    /// queue (Endpoint) and the realtime threads, so it lives behind `serverLock`.
+    private let serverLock = NSLock()
+    private var serverStorage : QiscusServer? = nil
+    var server      : QiscusServer? {
+        get {
+            serverLock.lock()
+            defer { serverLock.unlock() }
+            return serverStorage
+        }
+        set {
+            serverLock.lock()
+            serverStorage = newValue
+            serverLock.unlock()
+        }
+    }
     var syncInterval : TimeInterval     = 5
     
     fileprivate func filename(_ name: String) -> String {
