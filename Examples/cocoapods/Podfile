@@ -7,7 +7,6 @@ target 'Example' do
 
   # Pods for Example
   pod 'QiscusCore', :path => '../../'
-  # TESTING ONLY - switch to the released tag before release
-  pod 'QiscusRealtime', :git => 'https://github.com/qiscus/QiscusRealtime-iOS.git', :branch => 'feature/phoenix-realtime-transport'
+  pod 'QiscusRealtime', :git => 'https://github.com/qiscus/QiscusRealtime-iOS.git', :tag => '1.10.0'
 
 end

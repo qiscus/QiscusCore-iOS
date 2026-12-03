@@ -15,9 +15,7 @@ let package = Package(
             targets: ["QiscusCore"]),
     ],
     dependencies: [
-       // TESTING ONLY - switch to the released tag before release
-       // (back to: .package(url: "https://github.com/qiscus/QiscusRealtime-iOS.git", .upToNextMajor(from: "1.9.0")))
-       .package(url: "https://github.com/qiscus/QiscusRealtime-iOS.git", branch: "feature/phoenix-realtime-transport"),
+       .package(url: "https://github.com/qiscus/QiscusRealtime-iOS.git", .upToNextMajor(from: "1.10.0")),
  	.package(url: "https://github.com/SwiftyJSON/SwiftyJSON.git", from: "5.0.2")
     ],
     targets: [
