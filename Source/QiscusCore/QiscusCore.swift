@@ -246,6 +246,8 @@ public class QiscusCore: NSObject {
     public var delegate  : QiscusCoreDelegate? = nil
     public var roomDelegate  : QiscusCoreRoomDelegate? = nil
     public var connectionDelegate : QiscusConnectionDelegate? = nil
+    /// Debug timing events of setup / loadData / getAppConfig
+    public var eventdelegate : QiscusCoreEventDelegate? = nil
     public var activeChatRoom : QChatRoom? = nil
     
     public var reachability:QiscusReachability?
@@ -458,7 +460,9 @@ public class QiscusCore: NSObject {
             
             self.setupReachability()
             
+            self.eventdelegate?.onDebugEvent("InitQiscus-getAppConfig()", message: "finish load getAppConfig \(QiscusLogger.getDateTime())")
         }) { (error) in
+            self.eventdelegate?.onDebugEvent("InitQiscus-getAppConfig()", message: "finish error load getAppConfig \(QiscusLogger.getDateTime()) with error =\(error.message)")
             if let appID = self.config.appID {
                 self.realtime.setup(appName: appID)
             }
@@ -486,6 +490,7 @@ public class QiscusCore: NSObject {
         self.appID = id
         self.reconnectCounter = 0
         config.appID    = id
+        self.eventdelegate?.onDebugEvent("InitQiscus-setup(WithAppID)", message: "start with \(self.hasSetupUser() ? "was login" : "no login") \(QiscusLogger.getDateTime())")
         
         if let _server = server {
             config.server = _server
@@ -498,7 +503,9 @@ public class QiscusCore: NSObject {
            self.database.loadData()
         }
         
-       getAppConfig()
+        self.eventdelegate?.onDebugEvent("InitQiscus-setup(WithAppID)", message: "finish loadData() \(QiscusLogger.getDateTime())")
+        self.eventdelegate?.onDebugEvent("InitQiscus-setup(WithAppID)", message: "start load getAppConfig \(QiscusLogger.getDateTime())")
+        getAppConfig()
     }
     
     /// set your app Qiscus APP ID, always set app ID everytime your app lounch. \nAfter login successculy, no need to setup again
@@ -508,6 +515,7 @@ public class QiscusCore: NSObject {
         self.appID = AppID
         self.reconnectCounter = 0
         config.appID    = AppID
+        self.eventdelegate?.onDebugEvent("InitQiscus-setup()", message: "start with \(self.hasSetupUser() ? "was login" : "no login") \(QiscusLogger.getDateTime())")
         config.server   = QiscusServer(url: URL.init(string: "https://api.qiscus.com")!, realtimeURL: self.defaultRealtimeURL, realtimePort: 1885, brokerLBUrl: self.defaultBrokerUrl)
         
         if self.isLogined{
@@ -515,6 +523,8 @@ public class QiscusCore: NSObject {
             self.database.loadData()
         }
         
+        self.eventdelegate?.onDebugEvent("InitQiscus-setup()", message: "finish loadData() \(QiscusLogger.getDateTime())")
+        self.eventdelegate?.onDebugEvent("InitQiscus-setup()", message: "start load getAppConfig \(QiscusLogger.getDateTime())")
         getAppConfig()
     }
     
@@ -530,6 +540,7 @@ public class QiscusCore: NSObject {
         self.appID = AppID
         self.reconnectCounter = 0
         config.appID    = AppID
+        self.eventdelegate?.onDebugEvent("InitQiscus-setupWithCustomServer", message: "start with \(self.hasSetupUser() ? "was login" : "no login") \(QiscusLogger.getDateTime())")
         
         if brokerLBUrl != nil{
             config.server   = QiscusServer(url: baseUrl, realtimeURL: brokerUrl, realtimePort: 1885, brokerLBUrl: brokerLBUrl)
@@ -542,6 +553,8 @@ public class QiscusCore: NSObject {
             self.database.loadData()
         }
         
+        self.eventdelegate?.onDebugEvent("InitQiscus-setupWithCustomServer", message: "finish loadData() \(QiscusLogger.getDateTime())")
+        self.eventdelegate?.onDebugEvent("InitQiscus-setupWithCustomServer", message: "start load getAppConfig \(QiscusLogger.getDateTime())")
         getAppConfig()
     }
 

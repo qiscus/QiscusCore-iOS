@@ -99,4 +99,10 @@ public class QiscusLogger: NSObject {
         
         print(logOutput)
     }
+
+    static func getDateTime() -> String{
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return df.string(from: Date())
+    }
 }

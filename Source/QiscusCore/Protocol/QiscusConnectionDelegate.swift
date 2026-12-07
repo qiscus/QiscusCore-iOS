@@ -22,6 +22,15 @@ public enum QiscusConnectionState : String{
     case disconnected   = "disconnected"
 }
 
+public protocol QiscusCoreEventDelegate {
+    // MARK: Event debug
+    ///
+    /// - Parameters:
+    ///   - event: event debug
+    ///   - message: message debug
+    func onDebugEvent(_ event: String, message: String)
+}
+
 public protocol QiscusCoreDelegate {
     // MARK: Event Room List
     
