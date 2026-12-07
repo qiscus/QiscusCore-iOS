@@ -138,19 +138,19 @@ class QiscusRequestCoordinatorTests: XCTestCase {
 
 class SendRetryLimitTests: XCTestCase {
 
-    /// A message that keeps getting server errors stops being resent after the limit,
-    /// per message and per QiscusCore instance; a success resets it.
-    func testTransientSendErrorsAreCountedPerMessage() {
-        let core = QiscusCore()
-        let other = QiscusCore()
-        for i in 1..<QiscusCore.maxTransientSendErrors {
-            XCTAssertEqual(core.registerTransientSendError(uniqueId: "a"), i)
-        }
-        XCTAssertEqual(core.registerTransientSendError(uniqueId: "a"), QiscusCore.maxTransientSendErrors)
-        XCTAssertEqual(core.registerTransientSendError(uniqueId: "b"), 1)
-        XCTAssertEqual(other.registerTransientSendError(uniqueId: "a"), 1)
-        core.clearTransientSendErrors(uniqueId: "a")
-        XCTAssertEqual(core.registerTransientSendError(uniqueId: "a"), 1)
+    /// Explicit send failure classification (decided by status code before the body is parsed).
+    func testSendFailureClassification() {
+        XCTAssertTrue(NetworkManager.isTransientSendFailure(status: 500, data: nil))
+        XCTAssertTrue(NetworkManager.isTransientSendFailure(status: 502, data: "<html>Bad Gateway</html>".data(using: .utf8)))
+        XCTAssertTrue(NetworkManager.isTransientSendFailure(status: 503, data: Data()))
+        XCTAssertTrue(NetworkManager.isTransientSendFailure(status: 408, data: nil))
+        XCTAssertTrue(NetworkManager.isTransientSendFailure(status: 429, data: nil))
+        let expired = "{\"status\":403,\"error\":{\"message\":\"Unauthorized. Token is expired\"}}".data(using: .utf8)
+        XCTAssertTrue(NetworkManager.isTransientSendFailure(status: 403, data: expired))
+        let forbidden = "{\"status\":403,\"error\":{\"message\":\"Unauthorized\"}}".data(using: .utf8)
+        XCTAssertFalse(NetworkManager.isTransientSendFailure(status: 403, data: forbidden))
+        XCTAssertFalse(NetworkManager.isTransientSendFailure(status: 400, data: nil))
+        XCTAssertFalse(NetworkManager.isTransientSendFailure(status: 422, data: nil))
     }
 
     func testSessionGenerationChangesOnEveryBump() {

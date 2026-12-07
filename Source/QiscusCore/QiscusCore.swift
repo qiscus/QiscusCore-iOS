@@ -97,23 +97,6 @@ public class QiscusCore: NSObject {
         _sessionGeneration += 1
         invalidTokenLock.unlock()
     }
-    /// Server errors (5xx / 408 / 429 / expired token) per unsent message: after
-    /// `maxTransientSendErrors` the message becomes failed instead of being resent forever.
-    static let maxTransientSendErrors = 5
-    private var transientSendErrors : [String : Int] = [:]
-    /// Counts a transient send error of the message, returns the count.
-    func registerTransientSendError(uniqueId: String) -> Int {
-        invalidTokenLock.lock()
-        defer { invalidTokenLock.unlock() }
-        let count = (transientSendErrors[uniqueId] ?? 0) + 1
-        transientSendErrors[uniqueId] = count
-        return count
-    }
-    func clearTransientSendErrors(uniqueId: String) {
-        invalidTokenLock.lock()
-        transientSendErrors.removeValue(forKey: uniqueId)
-        invalidTokenLock.unlock()
-    }
     private let invalidTokenLock = NSLock()
     /// Counts a 401; true when the count just reached 10.
     func registerInvalidTokenError() -> Bool {

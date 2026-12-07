@@ -49,7 +49,7 @@ statics, `QMessage` / `QChatRoom` / `QAccount` models.
 | `5c86ce0` 2024-04-30 | update flow refresh token | Ported in this PR (5021bac) | Refresh failure with 403 "unauthorized" sends `.isUnauthorized`. |
 | `f97912b` 2024-04-02 | update privacy info and improve mechanism update comments from some case | Already present | QMessageStorage add() also matches by id, PrivacyInfo.xcprivacy at the repo root. |
 | `436eb1c` 2023-11-17 | fix issues token after call API profile in the flow refresh token | Ported in this PR (5021bac) | QAccount(withoutToken:current:) for my_profile / update profile. |
-| `ce05075` 2023-11-13 | fix issues looping when failing to send a message | Ported in this PR (c0583ed, f7d6f31, c6d98cc) | Validation / 4xx errors fail; 5xx, 408, 429 and an expired token stay pending, at most 5 times per message, then fail (V2 kept them pending forever). A sent message is never downgraded. |
+| `ce05075` 2023-11-13 | fix issues looping when failing to send a message | Ported in this PR (c0583ed + review fixes) | Classified by HTTP status before parsing the body: 4xx (validation, ...) fail; no answer, 5xx, 408, 429 and an expired token stay pending and are resent (like V2). A sent message is never downgraded. |
 | `05d9053` 2023-08-11 | add param publishEvent in func getAllRoom() & getAllChatRooms() | Ported in this PR (8eef2b2) |  |
 | `5ce8358` 2023-07-27 | add config enable refresh token feature | Ported in this PR (5021bac) | enable_refresh_token (default false) per instance. |
 | `566c91d` 2023-07-25 | clear local storage before calling api login if was login but not call api logout | Ported in this PR (3059a85) | Local cleanup (stopQiscusCore) before getNonce/getJWTNonce/loginOrRegister/setUser. |

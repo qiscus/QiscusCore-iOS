@@ -20,6 +20,16 @@ enum NetworkResponse:String {
     case unableToDecode = "Response not JSON or undefined."
 }
 
+/// Why a message send failed, decided by the network layer (postComment).
+enum SendFailureKind {
+    /// no answer, 5xx, 408, 429 or an expired token: stays pending, sent again later
+    case transient
+    /// any other 4xx: sending again fails the same way, the message becomes failed
+    case permanent
+    /// the server already has this message ("comment already exist"): it is sent
+    case alreadySent
+}
+
 enum Result<String>{
     case success
     case failure(String)
