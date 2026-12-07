@@ -185,7 +185,8 @@ public class QiscusWorkerManager {
     
     private func sendPendingMessage(){
         guard let comments = self.qiscusCore?.database.message.find(status: .pending) else { return }
-        comments.reversed().forEach { (c) in
+        // send oldest pending message first (DB fetch order is not guaranteed)
+        comments.sorted(by: { $0.unixTimestamp < $1.unixTimestamp }).forEach { (c) in
             // validation comment prevent id
             if c.uniqueId.isEmpty { self.qiscusCore?.database.message.evaluate(); return }
             self.qiscusCore?.shared.sendMessage(message: c, onSuccess: { (response) in

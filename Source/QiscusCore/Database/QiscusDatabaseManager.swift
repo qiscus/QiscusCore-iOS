@@ -394,10 +394,14 @@ public class QMessageDB {
     }
     
     public func find(status: QMessageStatus) -> [QMessage]? {
-        if let comment = comment.find(status: status) {
-            return comment
-        }else {
-            return comment.find(predicate: NSPredicate(format: "status == %@", status.rawValue))
+        // Always read from DB on this core's context queue; the in-memory
+        // cache is mutated from other threads and crashed when filtered here.
+        guard let context = self.qiscusCore?.initDB.persistenStore.context else { return nil }
+        let storage = comment
+        var result: [QMessage]?
+        context.performAndWait {
+            result = storage.find(predicate: NSPredicate(format: "status == %@", status.rawValue))
         }
+        return result
     }
 }
