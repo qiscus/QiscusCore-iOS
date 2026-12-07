@@ -180,13 +180,18 @@ public class RealtimeManager {
         }
     }
 
-    /// Back in the foreground: the MQTT retry budget starts over, and an MQTT client that gave
-    /// up (all fast retries used) is tried again right away.
+    /// Back in the foreground: the MQTT retry budget starts over, and in mqtt mode a client that
+    /// gave up (all fast retries used) is tried again right away.
     private func reconnectMQTTOnForeground() {
         guard let core = qiscusCore, wantsRealtimeConnection else { return }
+        // only a client that gave up (fast retries used up / waiting for the slow retry); one
+        // that is still retrying or connecting keeps its own retry (no second client)
+        let gaveUp = !RealtimeManagerRules.mayReconnectMQTT(attempts: core.reconnectCounter)
+            || locked({ slowMQTTRetryScheduled })
         core.reconnectCounter = 0
-        guard currentCapabilities.connectsMQTT, core.enableRealtime,
-              core.config.isEnableDisableRealtimeManually == true,
+        // `both`: the presence heartbeat retries the MQTT companion (retryMQTTCompanionIfDue)
+        guard gaveUp, currentCapabilities.connectsMQTT, !currentCapabilities.connectsPhoenix,
+              core.enableRealtime, core.config.isEnableDisableRealtimeManually == true,
               let c = core.client, mqttSync({ c.isConnect }) == false else { return }
         retryMQTTNow()
     }
@@ -204,10 +209,11 @@ public class RealtimeManager {
             guard let self = self else { return }
             self.locked { self.slowMQTTRetryScheduled = false }
             guard let core = self.qiscusCore, self.wantsRealtimeConnection,
-                  self.currentCapabilities.connectsMQTT, core.enableRealtime,
-                  core.config.isEnableDisableRealtimeManually == true else { return }
+                  self.currentCapabilities.connectsMQTT, !self.currentCapabilities.connectsPhoenix,
+                  core.enableRealtime, core.config.isEnableDisableRealtimeManually == true else { return }
             if let c = core.client, self.mqttSync({ c.isConnect }) { return }
-            core.reconnectCounter = 0
+            // one retry: the counter stays used up, so a failure schedules the next slow retry
+            // (an MQTT connect resets the counter)
             self.retryMQTTNow()
         }
     }

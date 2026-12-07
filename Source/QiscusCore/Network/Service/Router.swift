@@ -99,7 +99,7 @@ class Router<endpoint: EndPoint>: NetworkRouter {
         let delegate = core.delegate
         if status == 403 && message == "unauthorized" {
             // not a token problem the refresh can fix: logout and setUser again
-            DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+            core.notifyUnauthorized()
             return false
         }
         let tokenExpired = status == 403 && NetworkManager.isTokenExpiredMessage(message)
@@ -114,7 +114,7 @@ class Router<endpoint: EndPoint>: NetworkRouter {
         guard tokenExpired || status == 401 else { return false }
         if status == 401 && core.registerInvalidTokenError() {
             // 401 again and again (a token refreshed elsewhere): force logout and login
-            DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+            core.notifyUnauthorized()
         }
         guard retryCount < Router.maxRetryCount else { return false }
         core.qiscusLogger.debugPrint("[Router] \(path) auth error \(status), wait for token refresh")

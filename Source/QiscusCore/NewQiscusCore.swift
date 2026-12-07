@@ -504,21 +504,15 @@ public class NewQiscusCore: NSObject {
               !user.id.isEmpty, !user.refreshToken.isEmpty else {
             // logged in without a refresh token (e.g. logged in before refresh token was
             // enabled): the token cannot be refreshed, only a new login helps
-            if let core = self.qiscusCore, core.hasSetupUser() {
-                let delegate = core.delegate
-                DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+            if let core = self.qiscusCore, core.enableRefreshToken, core.hasSetupUser() {
+                core.notifyUnauthorized()
             }
             onError(QError(message: "Please force logout and setUser first"))
             return
         }
         let oldToken = user.token
         core.network.refreshUserToken(userId: user.id, refreshToken: user.refreshToken, onSuccess: { success in
-            DispatchQueue.main.async {
-                core.realtime.unsubcribeCommentUpdateComemntNotification(token: oldToken)
-                core.realtime.subcribeCommentUpdateComemntNotification()
-                // phoenix / both: user:me is bound to the old token, rebuild the Phoenix client
-                core.realtime.userTokenChanged()
-            }
+            core.userTokenReplaced(oldToken: oldToken)
             core.worker.syncAfterTokenRefresh()
             onSuccess(success)
         }, onError: { error in

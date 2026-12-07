@@ -937,9 +937,11 @@ extension NetworkManager {
                 let message = NetworkManager.errorMessage(from: data)
                 // 4xx: the refresh token is not accepted (invalid, expired, unauthorized): only
                 // a new login helps. 5xx / others are temporary and retried by the next request.
-                if (400...499).contains(response.statusCode), self.qiscusCore?.sessionGeneration == generation {
-                    let delegate = self.qiscusCore?.delegate
-                    DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+                // (408 / 429 are temporary too)
+                let code = response.statusCode
+                if (400...499).contains(code), code != 408, code != 429,
+                   let core = self.qiscusCore, core.sessionGeneration == generation {
+                    core.notifyUnauthorized()
                 }
                 onError(QError(message: message.isEmpty ? errorMessage : message))
             }

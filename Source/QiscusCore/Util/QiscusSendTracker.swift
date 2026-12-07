@@ -34,7 +34,7 @@ final class QiscusSendTracker {
 
     /// A send of the message ended. `transientFailure`: it stays pending and is resent after
     /// the backoff; otherwise (sent, failed for good, already on the server) it is forgotten.
-    func end(_ uniqueId: String, transientFailure: Bool, now: TimeInterval = Date().timeIntervalSince1970) {
+    func end(_ uniqueId: String, transientFailure: Bool, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard !uniqueId.isEmpty else { return }
         lock.lock()
         defer { lock.unlock() }
@@ -52,13 +52,15 @@ final class QiscusSendTracker {
     }
 
     /// The pending worker may send it now: no send in flight and its backoff has passed.
-    func isDue(_ uniqueId: String, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+    func isDue(_ uniqueId: String, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         if inFlight[uniqueId] != nil { return false }
         guard let retry = retries[uniqueId] else { return true }
         return now >= retry.nextAt
     }
+
+    // `now` is the system uptime by default: a clock set backwards does not hold resends back
 
     /// Logout / user switch.
     func reset() {

@@ -254,3 +254,54 @@ class LogRedactionTests: XCTestCase {
         XCTAssertFalse(QiscusLogger.carriesCredentials(nil))
     }
 }
+
+class UnauthorizedEventTests: XCTestCase {
+
+    final class Recorder: QiscusCoreDelegate {
+        var events = [QiscusRefreshTokenEvent]()
+        func onRoomMessageReceived(_ room: QChatRoom, message: QMessage) {}
+        func onRoomMessageUpdated(_ room: QChatRoom, message: QMessage) {}
+        func onRoomMessageDeleted(room: QChatRoom, message: QMessage) {}
+        func onRoomDidChangeComment(comment: QMessage, changeStatus status: QMessageStatus) {}
+        func onRoomMessageDelivered(message: QMessage) {}
+        func onRoomMessageRead(message: QMessage) {}
+        func onRoom(update room: QChatRoom) {}
+        func onRoom(deleted room: QChatRoom) {}
+        func gotNew(room: QChatRoom) {}
+        func onChatRoomCleared(roomId: String) {}
+        func onRefreshToken(event: QiscusRefreshTokenEvent) { events.append(event) }
+    }
+
+    /// Router, refresh answer and loop guard may all detect it: the app hears it once per login.
+    func testUnauthorizedIsSentOncePerSession() {
+        let core = QiscusCore()
+        let recorder = Recorder()
+        core.delegate = recorder
+        core.notifyUnauthorized()
+        core.notifyUnauthorized()
+        core.bumpSessionGeneration()
+        core.notifyUnauthorized()
+        let done = expectation(description: "main queue")
+        DispatchQueue.main.async { done.fulfill() }
+        wait(for: [done], timeout: 2)
+        XCTAssertEqual(recorder.events, [.isUnauthorized, .isUnauthorized])
+    }
+
+    /// An "unknown" realtime_transport on the first /config keeps the remembered transport.
+    func testUnknownTransportKeepsTheRememberedOne() {
+        let core = QiscusCore()
+        core.appID = "unit-test-\(UUID().uuidString)"
+        defer {
+            core.config.storedRealtimeTransport = nil
+            core.config.storedRealtimeURL = nil
+        }
+        core.applyRealtimeConfig(AppConfigModel(json: JSON(parseJSON: "{\"realtime_transport\":\"phoenix\",\"realtime_url\":\"wss://realtime.qiscus.com\"}")))
+        core.loadStoredRealtimeConfig()
+        XCTAssertFalse(core.applyFirstLoadRealtimeConfig(AppConfigModel(json: JSON(parseJSON: "{\"realtime_transport\":\"unknown\"}"))))
+        XCTAssertEqual(core.realtimeConfig.transport, .phoenix)
+        XCTAssertFalse(core.realtimeConfig.fromServer)
+        XCTAssertTrue(core.applyFirstLoadRealtimeConfig(AppConfigModel(json: JSON(parseJSON: "{\"realtime_transport\":\"mqtt\"}"))))
+        XCTAssertEqual(core.realtimeConfig.transport, .mqtt)
+        XCTAssertTrue(core.realtimeConfig.fromServer)
+    }
+}

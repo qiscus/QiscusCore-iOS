@@ -20,13 +20,14 @@ final class QiscusRequestCoordinator {
     private var waitingForConfig: [() -> Void] = []
     private var isRefreshing = false
     private var waitingForRefresh: [(retry: () -> Void, cancel: (Error) -> Void)] = []
-    /// start times of the recent refreshes (loop guard, see maxRefreshes)
+    /// times of the recent successful refreshes (loop guard, see maxRefreshes)
     private var recentRefreshes: [TimeInterval] = []
     /// a refresh without waiting requests was asked (token about to expire)
     private var refreshRequested = false
 
-    /// At most this many refreshes per `refreshWindow` seconds: a server that keeps answering
-    /// 401 after every successful refresh must end in `.isUnauthorized`, not in a loop.
+    /// At most this many successful refreshes per `refreshWindow` seconds: a server that keeps
+    /// answering 401 after every successful refresh must end in `.isUnauthorized`, not in a
+    /// loop. Failed refreshes (5xx, timeout) do not count.
     static let maxRefreshes = 3
     static let refreshWindow: TimeInterval = 60
 
@@ -92,18 +93,19 @@ final class QiscusRequestCoordinator {
         recentRefreshes = recentRefreshes.filter { now - $0 < QiscusRequestCoordinator.refreshWindow }
         guard recentRefreshes.count < QiscusRequestCoordinator.maxRefreshes else {
             core.qiscusLogger.errorPrint("[Router] token refreshed \(recentRefreshes.count) times in \(Int(QiscusRequestCoordinator.refreshWindow)) s and still refused: unauthorized")
-            let delegate = core.delegate
-            DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+            core.notifyUnauthorized()
             finishRefresh(succeeded: false)
             return
         }
-        recentRefreshes.append(now)
         isRefreshing = true
         core.qiscusLogger.debugPrint("[Router] start token refresh")
         core.shared.autoRefreshToken(onSuccess: { [weak self] _ in
             let delegate = core.delegate
             DispatchQueue.main.async { delegate?.onRefreshToken(event: .isSuccessAutoRefreshToken) }
-            self?.queue.async { self?.finishRefresh(succeeded: true) }
+            self?.queue.async {
+                self?.recentRefreshes.append(Date().timeIntervalSince1970)
+                self?.finishRefresh(succeeded: true)
+            }
         }, onError: { [weak self] error in
             // refreshes of a core run one at a time here, so "refresh token invalid" is not a
             // race with another refresh: the waiting requests fail (the 4xx sent .isUnauthorized)

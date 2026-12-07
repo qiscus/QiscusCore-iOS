@@ -92,6 +92,18 @@ public class QiscusCore: NSObject {
         defer { invalidTokenLock.unlock() }
         return _sessionGeneration
     }
+    private var lastUnauthorizedGeneration : Int = -1
+    /// Sends onRefreshToken(.isUnauthorized) once per session (login), whoever detects it
+    /// (Router, refresh answer, refresh loop guard, missing refresh token).
+    func notifyUnauthorized() {
+        invalidTokenLock.lock()
+        let first = lastUnauthorizedGeneration != _sessionGeneration
+        lastUnauthorizedGeneration = _sessionGeneration
+        invalidTokenLock.unlock()
+        guard first else { return }
+        let delegate = self.delegate
+        DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+    }
     func bumpSessionGeneration() {
         invalidTokenLock.lock()
         _sessionGeneration += 1
@@ -354,7 +366,7 @@ public class QiscusCore: NSObject {
                 if let reachable = self.reachability {
                     if reachable.isReachable {
                         // a failed first /config is asked again as soon as the network is back
-                        if !self.realtimeConfig.fromServer {
+                        if self.needsConfigRetry {
                             self.retryAppConfigNow()
                         }
                         
@@ -564,6 +576,20 @@ public class QiscusCore: NSObject {
         }
     }
 
+    /// First load / retried first load: an "unknown" or missing realtime_transport (sdk-api pod
+    /// without its route table) keeps the transport remembered for this app id, so a phoenix
+    /// app is not moved to mqtt; /config is then asked again (scheduleConfigRetry).
+    /// Returns false when the remembered transport was kept.
+    @discardableResult
+    func applyFirstLoadRealtimeConfig(_ appConfig: AppConfigModel) -> Bool {
+        if !appConfig.realtimeTransportKnown && self.config.storedRealtimeTransport != nil {
+            self.qiscusLogger.errorPrint("/config realtime_transport is unknown, keep the remembered transport")
+            return false
+        }
+        self.applyRealtimeConfig(appConfig)
+        return true
+    }
+
     /// Until /config answers, the transport is the one this app id had last time (mqtt when
     /// none): a "phoenix" app has no usable MQTT broker, so a failed /config at cold start must
     /// not leave it on MQTT for the whole process. `fromServer` stays false.
@@ -577,6 +603,14 @@ public class QiscusCore: NSObject {
     }
 
     // MARK: retry of a failed first /config (main queue)
+    /// a whole /config answer (flags, base url, broker, realtime) was applied since the last
+    /// setup; a realtime-only reload (RealtimeManager.requestConfigReload) does not count
+    private var appConfigLoaded = false
+    /// /config is asked again while the flags never loaded or the realtime transport is still
+    /// the remembered one (an "unknown" answer kept it)
+    private var needsConfigRetry : Bool {
+        return !appConfigLoaded || !self.realtimeConfig.fromServer
+    }
     private var configRetryAttempt = 0
     private var configRetryScheduled = false
     private var configRetryInFlight = false
@@ -585,7 +619,7 @@ public class QiscusCore: NSObject {
     /// reachability until one answers. Without it refresh token, sync flags and the realtime
     /// transport would stay on their defaults for the whole process.
     private func scheduleConfigRetry() {
-        guard !configRetryScheduled, !self.realtimeConfig.fromServer else { return }
+        guard !configRetryScheduled, needsConfigRetry else { return }
         configRetryScheduled = true
         let delay = min(15 * Double(1 << min(configRetryAttempt, 5)), 300)
         configRetryAttempt += 1
@@ -597,7 +631,7 @@ public class QiscusCore: NSObject {
     }
 
     func retryAppConfigNow() {
-        guard !configRetryInFlight, !self.realtimeConfig.fromServer, self.config.appID != nil else { return }
+        guard !configRetryInFlight, needsConfigRetry, self.config.appID != nil else { return }
         configRetryInFlight = true
         network.getAppConfig(onSuccess: { (appConfig) in
             self.configRetryInFlight = false
@@ -624,7 +658,10 @@ public class QiscusCore: NSObject {
             self.config.server = QiscusServer(url: url, realtimeURL: oldConfig.realtimeURL, realtimePort: 1885, brokerLBUrl: oldConfig.brokerLBUrl)
         }
         self.applyBrokerConfig(appConfig)
-        self.applyRealtimeConfig(appConfig)
+        self.appConfigLoaded = true
+        if !self.applyFirstLoadRealtimeConfig(appConfig) {
+            self.scheduleConfigRetry()
+        }
         if self.hasSetupUser() {
             self.checkExpiredToken()
         }
@@ -687,7 +724,10 @@ public class QiscusCore: NSObject {
             self.enableSyncEvent = appConfig.enableSyncEvent
             self.enableAutoRefreshToken = appConfig.autoRefreshToken
             self.enableRefreshToken = appConfig.enableRefreshToken
-            self.applyRealtimeConfig(appConfig)
+            self.appConfigLoaded = true
+            if !self.applyFirstLoadRealtimeConfig(appConfig) {
+                self.scheduleConfigRetry()
+            }
 
             
             
@@ -815,6 +855,7 @@ public class QiscusCore: NSObject {
         self.eventdelegate?.onDebugEvent("InitQiscus-setup(WithAppID)", message: "finish loadData() \(QiscusLogger.getDateTime())")
         self.eventdelegate?.onDebugEvent("InitQiscus-setup(WithAppID)", message: "start load getAppConfig \(QiscusLogger.getDateTime())")
         self.loadStoredRealtimeConfig()
+        self.appConfigLoaded = false
         getAppConfig()
     }
     
@@ -840,6 +881,7 @@ public class QiscusCore: NSObject {
         self.eventdelegate?.onDebugEvent("InitQiscus-setup()", message: "finish loadData() \(QiscusLogger.getDateTime())")
         self.eventdelegate?.onDebugEvent("InitQiscus-setup()", message: "start load getAppConfig \(QiscusLogger.getDateTime())")
         self.loadStoredRealtimeConfig()
+        self.appConfigLoaded = false
         getAppConfig()
     }
     
@@ -875,6 +917,7 @@ public class QiscusCore: NSObject {
         self.eventdelegate?.onDebugEvent("InitQiscus-setupWithCustomServer", message: "finish loadData() \(QiscusLogger.getDateTime())")
         self.eventdelegate?.onDebugEvent("InitQiscus-setupWithCustomServer", message: "start load getAppConfig \(QiscusLogger.getDateTime())")
         self.loadStoredRealtimeConfig()
+        self.appConfigLoaded = false
         getAppConfig()
     }
 
@@ -984,8 +1027,13 @@ public class QiscusCore: NSObject {
             fatalError("You need to set App ID")
         }
         self.network.login(email: userID, password: userKey, username: username, avatarUrl: avatarURL?.absoluteString, extras: extras, onSuccess: { (user) in
+            // same user logged in again: its old token (the session was kept)
+            let previous = self.getUserData()
             // save user in local
             self.config.user = user
+            if let previous = previous, previous.id.lowercased() == user.id.lowercased() {
+                self.userTokenReplaced(oldToken: previous.token)
+            }
             self.config.lastClearDB = self.getTimestamp()
             self.maxErrorCountInvalidToken = 0
             self.reconnectCounter = 0
@@ -1008,8 +1056,13 @@ public class QiscusCore: NSObject {
             fatalError("You need to set App ID")
         }
         network.login(email: userId, password: userKey, username: username, avatarUrl: avatarURL?.absoluteString, extras: extras, onSuccess: { (user) in
+            // same user logged in again: its old token (the session was kept)
+            let previous = self.getUserData()
             // save user in local
             self.config.user = user
+            if let previous = previous, previous.id.lowercased() == user.id.lowercased() {
+                self.userTokenReplaced(oldToken: previous.token)
+            }
             self.config.lastClearDB = self.getTimestamp()
             self.maxErrorCountInvalidToken = 0
             self.reconnectCounter = 0
@@ -1035,8 +1088,13 @@ public class QiscusCore: NSObject {
         network.login(identityToken: token, onSuccess: { (user) in
             // a JWT login of another user: clear the previous session (same user: keep it)
             self.clearSessionIfAnotherUser(user.id)
+            // same user logged in again: its old token (the session was kept)
+            let previous = self.getUserData()
             // save user in local
             self.config.user = user
+            if let previous = previous, previous.id.lowercased() == user.id.lowercased() {
+                self.userTokenReplaced(oldToken: previous.token)
+            }
             self.config.lastClearDB = self.getTimestamp()
             self.maxErrorCountInvalidToken = 0
             self.reconnectCounter = 0
@@ -1059,8 +1117,13 @@ public class QiscusCore: NSObject {
         network.login(identityToken: token, onSuccess: { (user) in
             // a JWT login of another user: clear the previous session (same user: keep it)
             self.clearSessionIfAnotherUser(user.id)
+            // same user logged in again: its old token (the session was kept)
+            let previous = self.getUserData()
             // save user in local
             self.config.user = user
+            if let previous = previous, previous.id.lowercased() == user.id.lowercased() {
+                self.userTokenReplaced(oldToken: previous.token)
+            }
             self.config.lastClearDB = self.getTimestamp()
             self.maxErrorCountInvalidToken = 0
             self.reconnectCounter = 0
@@ -1112,6 +1175,18 @@ public class QiscusCore: NSObject {
         } else {
             self.stopQiscusCore()
             completion()
+        }
+    }
+    
+    /// The user token changed for the same user (token refresh, or a login again of the same
+    /// user): move the token keyed MQTT topics to the new token and rebuild the Phoenix client
+    /// (user:me is bound to the token).
+    func userTokenReplaced(oldToken: String) {
+        guard let newToken = self.getUserData()?.token, !oldToken.isEmpty, newToken != oldToken else { return }
+        DispatchQueue.main.async {
+            self.realtime.unsubcribeCommentUpdateComemntNotification(token: oldToken)
+            self.realtime.subcribeCommentUpdateComemntNotification()
+            self.realtime.userTokenChanged()
         }
     }
     
