@@ -38,6 +38,34 @@ public class RealtimeManager {
     private var roomEvents : [String : _roomEvent] = [String : _roomEvent]()
     
     private var roomTypings : [String : _roomTyping] = [String : _roomTyping]()
+
+    // CocoaMQTT (underlying QiscusRealtime transport) processes inbound
+    // packets, including SUBACK / PUBACK / UNSUBACK, on its delegate
+    // queue (the main queue by default). Outbound calls that mutate the
+    // same internal subscription/ack dictionaries (subscribe, unsubscribe,
+    // publish, connect, disconnect) must run on that same queue, otherwise
+    // concurrent dictionary mutation corrupts the storage and crashes in
+    // `Dictionary.removeValue(forKey:)` during didReceive(suback:).
+    //
+    // These helpers marshal calls onto the main queue. When already on
+    // main they execute inline to avoid deadlocks for reentrant paths
+    // (e.g. QiscusRealtime delegate callbacks that call back into us on
+    // main and then trigger more subscribe work).
+    private func mqttSync<T>(_ block: () -> T) -> T {
+        if Thread.isMainThread {
+            return block()
+        } else {
+            return DispatchQueue.main.sync(execute: block)
+        }
+    }
+
+    private func mqttAsync(_ block: @escaping () -> Void) {
+        if Thread.isMainThread {
+            block()
+        } else {
+            DispatchQueue.main.async(execute: block)
+        }
+    }
     func setup(appName: String) {
         // make sure realtime self.qiscusCore?.client still single object
        // if self.qiscusCore?.client != nil { return }
@@ -70,7 +98,7 @@ public class RealtimeManager {
         guard let c = self.qiscusCore?.client else {
             return
         }
-        c.disconnect()
+        mqttAsync { c.disconnect() }
         self.removeAllPendingSubscribeTopic()
     }
     
@@ -105,8 +133,12 @@ public class RealtimeManager {
             self.appendPendingSubscribeTopic(.updateComment(token: passwordSDK))
             self.appendPendingSubscribeTopic(.notification(token: passwordSDK))
             
-            if  self.qiscusCore?.config.isEnableDisableRealtimeManually == true && clientRealtime.isConnect == false {
-                clientRealtime.connect(usernameSDK: usernameSDK, passwordSDK: passwordSDK, usernameMQTT: usernameMQTT, passwordMQTT: passwordMQTT, delegate: self)
+            if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
+                mqttAsync {
+                    if clientRealtime.isConnect == false {
+                        clientRealtime.connect(usernameSDK: usernameSDK, passwordSDK: passwordSDK, usernameMQTT: usernameMQTT, passwordMQTT: passwordMQTT, delegate: self)
+                    }
+                }
             }
         } else {
             self.qiscusCore?.config.isConnectedMqtt = false
@@ -126,29 +158,29 @@ public class RealtimeManager {
             for room in rooms {
                 if room.type == .channel{
                     if let appId = self.qiscusCore?.config.appID {
-                        if !c.subscribe(endpoint: .roomChannel(AppId: appId, roomUniqueId: room.uniqueId)){
+                        if !mqttSync({ c.subscribe(endpoint: .roomChannel(AppId: appId, roomUniqueId: room.uniqueId)) }) {
                              self.appendPendingSubscribeTopic(.roomChannel(AppId: appId, roomUniqueId: room.uniqueId))
                              self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe room channel \(room.name), then queue in pending")
                         }
                     }
                 }else{
                     // subscribe comment deliverd receipt
-                    if !c.subscribe(endpoint: .delivery(roomID: room.id)){
+                    if !mqttSync({ c.subscribe(endpoint: .delivery(roomID: room.id)) }) {
                         self.appendPendingSubscribeTopic(.delivery(roomID: room.id))
                         self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe event deliver event from room \(room.name), then queue in pending")
                     }
                     // subscribe comment read
-                    if !c.subscribe(endpoint: .read(roomID: room.id)) {
+                    if !mqttSync({ c.subscribe(endpoint: .read(roomID: room.id)) }) {
                         self.appendPendingSubscribeTopic(.read(roomID: room.id))
                         self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe event read from room \(room.name), then queue in pending")
                     }
-                    if !c.subscribe(endpoint: .typing(roomID: room.id)) {
+                    if !mqttSync({ c.subscribe(endpoint: .typing(roomID: room.id)) }) {
                         self.appendPendingSubscribeTopic(.typing(roomID: room.id))
                         self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe event typing from room \(room.name), then queue in pending")
                     }
                     guard let participants = room.participants else { return }
                     for u in participants {
-                        if !c.subscribe(endpoint: .onlineStatus(user: u.id)) {
+                        if !mqttSync({ c.subscribe(endpoint: .onlineStatus(user: u.id)) }) {
                             self.appendPendingSubscribeTopic(.onlineStatus(user: u.id))
                             self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe online status user \(u.id), then queue in pending")
                         }
@@ -171,7 +203,7 @@ public class RealtimeManager {
         }
         
         if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
-            if !c.subscribe(endpoint: .onlineStatus(user: userId)) {
+            if !mqttSync({ c.subscribe(endpoint: .onlineStatus(user: userId)) }) {
                 self.appendPendingSubscribeTopic(.onlineStatus(user: userId))
                 self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe online status user \(userId), then queue in pending")
             }
@@ -188,7 +220,7 @@ public class RealtimeManager {
         
         if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
             for userId in userIds {
-                if !c.subscribe(endpoint: .onlineStatus(user: userId)) {
+                if !mqttSync({ c.subscribe(endpoint: .onlineStatus(user: userId)) }) {
                     self.appendPendingSubscribeTopic(.onlineStatus(user: userId))
                     self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe online status user \(userId), then queue in pending")
                 }
@@ -203,7 +235,7 @@ public class RealtimeManager {
         }
         
         if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
-            c.unsubscribe(endpoint: .onlineStatus(user: userId))
+            mqttAsync { c.unsubscribe(endpoint: .onlineStatus(user: userId)) }
         }
     }
     
@@ -213,8 +245,10 @@ public class RealtimeManager {
         }
         
         if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
-            for userId in userIds {
-                c.unsubscribe(endpoint: .onlineStatus(user: userId))
+            mqttAsync {
+                for userId in userIds {
+                    c.unsubscribe(endpoint: .onlineStatus(user: userId))
+                }
             }
         }
     }
@@ -232,23 +266,23 @@ public class RealtimeManager {
             for room in rooms {
                 if room.type == .channel{
                     if let appId = self.qiscusCore?.config.appID {
-                        if !c.subscribe(endpoint: .roomChannel(AppId: appId, roomUniqueId: room.uniqueId)){
+                        if !mqttSync({ c.subscribe(endpoint: .roomChannel(AppId: appId, roomUniqueId: room.uniqueId)) }) {
                             self.appendPendingSubscribeTopic(.roomChannel(AppId: appId, roomUniqueId: room.uniqueId))
                             self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe room channel \(room.name), then queue in pending")
                         }
                     }
                 }else{
                     // subscribe comment deliverd receipt
-                    if !c.subscribe(endpoint: .delivery(roomID: room.id)){
+                    if !mqttSync({ c.subscribe(endpoint: .delivery(roomID: room.id)) }) {
                         self.appendPendingSubscribeTopic(.delivery(roomID: room.id))
                         self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe event deliver event from room \(room.name), then queue in pending")
                     }
                     // subscribe comment read
-                    if !c.subscribe(endpoint: .read(roomID: room.id)) {
+                    if !mqttSync({ c.subscribe(endpoint: .read(roomID: room.id)) }) {
                         self.appendPendingSubscribeTopic(.read(roomID: room.id))
                         self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe event read from room \(room.name), then queue in pending")
                     }
-                    if !c.subscribe(endpoint: .typing(roomID: room.id)) {
+                    if !mqttSync({ c.subscribe(endpoint: .typing(roomID: room.id)) }) {
                         self.appendPendingSubscribeTopic(.typing(roomID: room.id))
                         self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe event typing from room \(room.name), then queue in pending")
                     }
@@ -265,15 +299,17 @@ public class RealtimeManager {
         }
         
         if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
-            for room in rooms {
-                if room.type != .channel {
-                    // unsubcribe room event
-                    c.unsubscribe(endpoint: .delivery(roomID: room.id))
-                    c.unsubscribe(endpoint: .read(roomID: room.id))
-                    c.unsubscribe(endpoint: .typing(roomID: room.id))
-                    guard let participants = room.participants else { return }
-                    for u in participants {
-                        c.unsubscribe(endpoint: .onlineStatus(user: u.id))
+            mqttAsync {
+                for room in rooms {
+                    if room.type != .channel {
+                        // unsubcribe room event
+                        c.unsubscribe(endpoint: .delivery(roomID: room.id))
+                        c.unsubscribe(endpoint: .read(roomID: room.id))
+                        c.unsubscribe(endpoint: .typing(roomID: room.id))
+                        guard let participants = room.participants else { return }
+                        for u in participants {
+                            c.unsubscribe(endpoint: .onlineStatus(user: u.id))
+                        }
                     }
                 }
             }
@@ -286,10 +322,12 @@ public class RealtimeManager {
         }
         
         if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
-            for room in rooms {
-                if room.type == .channel {
-                    if let appId = self.qiscusCore?.config.appID {
-                        c.unsubscribe(endpoint: .roomChannel(AppId: appId, roomUniqueId: room.uniqueId))
+            mqttAsync {
+                for room in rooms {
+                    if room.type == .channel {
+                        if let appId = self.qiscusCore?.config.appID {
+                            c.unsubscribe(endpoint: .roomChannel(AppId: appId, roomUniqueId: room.uniqueId))
+                        }
                     }
                 }
             }
@@ -303,12 +341,14 @@ public class RealtimeManager {
         }
         
         if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
-            for room in rooms {
-                if room.type != .channel {
-                    // unsubcribe room event
-                    c.unsubscribe(endpoint: .delivery(roomID: room.id))
-                    c.unsubscribe(endpoint: .read(roomID: room.id))
-                    c.unsubscribe(endpoint: .typing(roomID: room.id))
+            mqttAsync {
+                for room in rooms {
+                    if room.type != .channel {
+                        // unsubcribe room event
+                        c.unsubscribe(endpoint: .delivery(roomID: room.id))
+                        c.unsubscribe(endpoint: .read(roomID: room.id))
+                        c.unsubscribe(endpoint: .typing(roomID: room.id))
+                    }
                 }
             }
         }
@@ -322,7 +362,7 @@ public class RealtimeManager {
         }
         
         if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
-            if !c.publish(endpoint: .isTyping(value: value, roomID: roomID)) {
+            if !mqttSync({ c.publish(endpoint: .isTyping(value: value, roomID: roomID)) }) {
                 self.qiscusCore?.qiscusLogger.errorPrint("failed to send typing to roomID \(roomID)")
             }
         }
@@ -334,36 +374,45 @@ public class RealtimeManager {
         }
         
         if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
-            if !c.publish(endpoint: .onlineStatus(value: value)) {
+            if !mqttSync({ c.publish(endpoint: .onlineStatus(value: value)) }) {
                 self.qiscusCore?.qiscusLogger.errorPrint("failed to send Online status")
             }
         }
     }
     
     func resumePendingSubscribeTopic() {
+        // Always drain on the MQTT delegate queue (main). Doing the whole
+        // iterate-and-remove on main means we never hold
+        // pendingSubscribeTopicLock while blocking on main queue, which
+        // would deadlock against main calls that try to briefly acquire
+        // the same lock via appendPendingSubscribeTopic().
+        mqttAsync { [weak self] in
+            self?.drainPendingSubscribeTopicOnMainQueue()
+        }
+    }
+
+    private func drainPendingSubscribeTopicOnMainQueue() {
+        // Precondition: executing on the main queue.
         guard let client = self.qiscusCore?.client else {
             return
         }
-        if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
-            self.qiscusCore?.qiscusLogger.debugPrint("Resume pending subscribe")
-            // Serialize access so we don't iterate while another thread
-            // appends/removes from pendingSubscribeTopic.
-            pendingSubscribeTopicLock.lock()
-            defer { pendingSubscribeTopicLock.unlock() }
+        guard self.qiscusCore?.config.isEnableDisableRealtimeManually == true else {
+            return
+        }
 
-            // resume pending subscribe
-            if !pendingSubscribeTopic.isEmpty {
-                for (i,t) in pendingSubscribeTopic.enumerated().reversed() {
-                    // check if success subscribe
-                    if client.subscribe(endpoint: t) {
-                        // remove from pending list
-                       self.pendingSubscribeTopic.remove(at: i)
-                    }
+        self.qiscusCore?.qiscusLogger.debugPrint("Resume pending subscribe")
+        pendingSubscribeTopicLock.lock()
+        defer { pendingSubscribeTopicLock.unlock() }
+
+        if !pendingSubscribeTopic.isEmpty {
+            for (i,t) in pendingSubscribeTopic.enumerated().reversed() {
+                if client.subscribe(endpoint: t) {
+                    self.pendingSubscribeTopic.remove(at: i)
                 }
             }
-            
-            self.qiscusCore?.qiscusLogger.debugPrint("pendingSubscribeTopic count = \(pendingSubscribeTopic.count)")
         }
+
+        self.qiscusCore?.qiscusLogger.debugPrint("pendingSubscribeTopic count = \(pendingSubscribeTopic.count)")
     }
     
     // MARK : Typing event
@@ -377,8 +426,8 @@ public class RealtimeManager {
         }
         
         if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
-            if c.isConnect{
-                if !c.subscribe(endpoint: .typing(roomID: roomID)) {
+            if mqttSync({ c.isConnect }) {
+                if !mqttSync({ c.subscribe(endpoint: .typing(roomID: roomID)) }) {
                     self.appendPendingSubscribeTopic(.typing(roomID: roomID))
                     self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe event typing from room \(roomID), then queue in pending")
                 }else{
@@ -408,7 +457,7 @@ public class RealtimeManager {
             }
             // unsubcribe room event
             roomTypings.removeValue(forKey: roomID)
-            c.unsubscribe(endpoint: .typing(roomID: roomID))
+            mqttAsync { c.unsubscribe(endpoint: .typing(roomID: roomID)) }
         }
     }
     
@@ -423,9 +472,9 @@ public class RealtimeManager {
         }
         
         if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
-            if c.isConnect{
+            if mqttSync({ c.isConnect }) {
                 // subcribe user token to get new comment
-                if !c.subscribe(endpoint: .roomEvent(roomID: roomID)) {
+                if !mqttSync({ c.subscribe(endpoint: .roomEvent(roomID: roomID)) }) {
                     self.appendPendingSubscribeTopic(.roomEvent(roomID: roomID))
                     self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe room Event, then queue in pending")
                 }else {
@@ -454,7 +503,7 @@ public class RealtimeManager {
                 
                 if self.roomEvents.removeValue(forKey: roomID) != nil{
                     // unsubcribe room event
-                    c.unsubscribe(endpoint: .roomEvent(roomID: roomID))
+                    self.mqttAsync { c.unsubscribe(endpoint: .roomEvent(roomID: roomID)) }
                 }
             }
         }
@@ -466,7 +515,7 @@ public class RealtimeManager {
         }
         
         if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
-            if c.publish(endpoint: .roomEvent(roomID: roomID, payload: payload.dict2json())) {
+            if mqttSync({ c.publish(endpoint: .roomEvent(roomID: roomID, payload: payload.dict2json())) }) {
                 return true //
             }else {
                 return false
