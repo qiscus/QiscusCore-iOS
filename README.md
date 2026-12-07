@@ -62,14 +62,14 @@ Use Swift Package Manager (recommended) or Carthage.
 ### Swift Package Manager
 
 In Xcode: **File > Add Package Dependencies...**, enter `https://github.com/qiscus/QiscusCore-iOS.git`
-and pick the version (for example `3.0.0-beta.24`). QiscusRealtime and SwiftyJSON are resolved
+and pick the version (for example `3.0.0-beta.25`). QiscusRealtime and SwiftyJSON are resolved
 automatically.
 
 In a `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/qiscus/QiscusCore-iOS.git", exact: "3.0.0-beta.24"),
+    .package(url: "https://github.com/qiscus/QiscusCore-iOS.git", exact: "3.0.0-beta.25"),
 ],
 targets: [
     .target(name: "<Your Target Name>", dependencies: [
@@ -83,7 +83,7 @@ targets: [
 Add to your `Cartfile`:
 
 ```
-github "qiscus/QiscusCore-iOS" == 3.0.0-beta.24
+github "qiscus/QiscusCore-iOS" == 3.0.0-beta.25
 ```
 
 Then run `carthage update --use-xcframeworks --platform iOS` and add `QiscusCore.xcframework`,
