@@ -65,7 +65,12 @@ public class QiscusLogger: NSObject {
             logOutput += "\(key): \(value) \n"
         }
         if let body = request.httpBody {
-            logOutput += "\n \(NSString(data: body, encoding: String.Encoding.utf8.rawValue) ?? "")"
+            if QiscusLogger.carriesCredentials(request.url) {
+                // refresh token / logout bodies carry the refresh token or the user token
+                logOutput += "\n <redacted>"
+            } else {
+                logOutput += "\n \(NSString(data: body, encoding: String.Encoding.utf8.rawValue) ?? "")"
+            }
         }
         
         print(logOutput)
@@ -81,8 +86,8 @@ public class QiscusLogger: NSObject {
         
         let urlAsString = request.url?.absoluteString ?? ""
         var responseMessage = ""
-        if RealtimeAPI.isTokenURL(request.url) {
-            // realtime token endpoints: never log the token
+        if RealtimeAPI.isTokenURL(request.url) || QiscusLogger.carriesCredentials(request.url) {
+            // realtime token / refresh token endpoints: never log the tokens
             responseMessage = "<redacted>"
         } else if let responseData = response {
             responseMessage = responseData.toJsonString()
@@ -101,6 +106,12 @@ public class QiscusLogger: NSObject {
         }
         
         print(logOutput)
+    }
+
+    /// Refresh token and logout requests / answers carry the refresh token or the user token.
+    static func carriesCredentials(_ url: URL?) -> Bool {
+        guard let path = url?.path else { return false }
+        return path.hasSuffix("/refresh_user_token") || path.hasSuffix("/logout")
     }
 
     static func getDateTime() -> String{

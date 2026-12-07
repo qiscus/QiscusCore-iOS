@@ -105,10 +105,11 @@ extension Participant {
     // non static
      func remove() {
         let context = qiscusDatabase.persistenStore.context
-        context.perform {
+        // delete now (inline on main) so a fetch right after does not see it; save async
+        context.performAndWait {
             context.delete(self)
-            self.save()
         }
+        self.save()
     }
     
      func update() {

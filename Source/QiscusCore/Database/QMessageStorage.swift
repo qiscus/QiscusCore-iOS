@@ -240,10 +240,16 @@ class QMessageStorage : QiscusStorage {
 // MARK: Comment database
 extension QMessageStorage {
     func find(predicate: NSPredicate) -> [QMessage]? {
-        guard let data = messageStore.find(predicate: predicate) else { return nil }
-        var results = [QMessage]()
-        for r in data {
-            results.append(map(r))
+        // fetch + read the managed objects on the context queue (callers may be on any thread)
+        guard let context = self.qiscusCore?.initDB.persistenStore.context else { return nil }
+        var results : [QMessage]?
+        context.performAndWait {
+            guard let data = messageStore.find(predicate: predicate) else { return }
+            var mapped = [QMessage]()
+            for r in data {
+                mapped.append(map(r))
+            }
+            results = mapped
         }
         return results
     }

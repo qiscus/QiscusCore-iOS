@@ -124,7 +124,11 @@ extension QParticipantDatabase {
     func save(_ data: QParticipant, inRoom room: Room) {
         // create new in db with relations
         let _member = self.map(data)
-        _member.addToRooms(room)
+        if let context = _member.managedObjectContext {
+            context.performAndWait { _member.addToRooms(room) }
+        } else {
+            _member.addToRooms(room)
+        }
         
         if let db = participantStore.find(predicate: NSPredicate(format: "id = %@", data.id))?.first {
             let _comment = map(data, data: db) // update value

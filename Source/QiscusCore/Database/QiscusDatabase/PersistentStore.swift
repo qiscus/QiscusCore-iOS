@@ -256,7 +256,35 @@ class PresistentStore {
             logger?.errorPrint("Failed value: \(value)")
         }
         
+        recoverFromSaveError(error, in: context, logger: logger)
+    }
+    
+    /// Only the objects that failed are refreshed (their unsaved changes dropped) and the save
+    /// is tried once more, so one bad object does not throw away every other pending change
+    /// of the shared viewContext. Falls back to a rollback when they cannot be identified.
+    private static func recoverFromSaveError(_ error: NSError, in context: NSManagedObjectContext, logger: QiscusLogger?) {
+        var failed = [NSManagedObject]()
+        if let object = error.userInfo[NSValidationObjectErrorKey] as? NSManagedObject {
+            failed.append(object)
+        }
+        if let detailedErrors = error.userInfo[NSDetailedErrorsKey] as? [NSError] {
+            for detail in detailedErrors {
+                if let object = detail.userInfo[NSValidationObjectErrorKey] as? NSManagedObject {
+                    failed.append(object)
+                }
+            }
+        }
+        if !failed.isEmpty {
+            failed.forEach { context.refresh($0, mergeChanges: false) }
+            do {
+                try context.save()
+                return
+            } catch {
+                logger?.errorPrint("Save retry failed: \(error)")
+            }
+        }
         context.rollback()
+        context.refreshAllObjects()
     }
     
     private static func handleSaveError(_ error: NSError, in context: NSManagedObjectContext, logger: QiscusLogger?) {
@@ -276,8 +304,31 @@ class PresistentStore {
             }
         }
         
-        context.rollback()
-        context.refreshAllObjects()
+        recoverFromSaveError(error, in: context, logger: logger)
+    }
+    
+    /// Deletes every Room / Participant / Message row of this core's store before it returns
+    /// (batch delete merged into the viewContext). Used by the periodic local db clear at
+    /// setup, which runs right before loadData() fills the caches from the db.
+    func clearAllAndWait() {
+        guard #available(iOS 10.0, *) else { return }
+        let context = persistentContainer.viewContext
+        let logger = qiscusCore?.qiscusLogger
+        context.performAndWait {
+            for entity in ["Message", "Participant", "Room"] {
+                let request = NSBatchDeleteRequest(fetchRequest: NSFetchRequest<NSFetchRequestResult>(entityName: entity))
+                request.resultType = .resultTypeObjectIDs
+                do {
+                    let result = try context.execute(request) as? NSBatchDeleteResult
+                    if let objectIDs = result?.result as? [NSManagedObjectID] {
+                        NSManagedObjectContext.mergeChanges(fromRemoteContextSave: [NSDeletedObjectsKey: objectIDs],
+                                                            into: [context])
+                    }
+                } catch {
+                    logger?.errorPrint("Failed to clear \(entity): \(error.localizedDescription)")
+                }
+            }
+        }
     }
     
     func clear() {

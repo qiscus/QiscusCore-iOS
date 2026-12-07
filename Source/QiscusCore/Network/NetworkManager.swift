@@ -756,7 +756,18 @@ extension NetworkManager {
                     onSuccess(localPath)
                 }
             }else {
-                self.downloadService.startDownload(file)
+                self.downloadService.startDownload(file) { download in
+                    download.onProgress = { progress in
+                        onProgress(progress)
+                    }
+                    download.onCompleted = { success in
+                        if !success { return }
+                        guard let localPath = self.qiscusCore?.fileManager.localFilePath(for: download.file.url) else { return }
+                        DispatchQueue.main.async {
+                            onSuccess(localPath)
+                        }
+                    }
+                }
             }
         }
         
@@ -910,6 +921,11 @@ extension NetworkManager {
                 let token = result["token"].string ?? ""
                 guard !token.isEmpty, let core = self.qiscusCore, var user = core.getUserData() else {
                     onError(QError(message: NetworkResponse.unableToDecode.rawValue))
+                    return
+                }
+                // a late answer after logout / another user's login must not touch that session
+                guard user.id == userId else {
+                    onError(QError(message: "user changed while refreshing the token"))
                     return
                 }
                 user.token = token

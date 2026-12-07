@@ -71,17 +71,39 @@ public class QiscusCore: NSObject {
     public var enableAutoRefreshToken : Bool = true
     public var enableRefreshToken : Bool = false
     /// 401 answers since the last login / token refresh; at 10 `onRefreshToken(.isUnauthorized)` is sent
-    public var maxErrorCountInvalidToken : Int = 0
+    public var maxErrorCountInvalidToken : Int {
+        get {
+            invalidTokenLock.lock()
+            defer { invalidTokenLock.unlock() }
+            return _maxErrorCountInvalidToken
+        }
+        set {
+            invalidTokenLock.lock()
+            _maxErrorCountInvalidToken = newValue
+            invalidTokenLock.unlock()
+        }
+    }
+    private var _maxErrorCountInvalidToken : Int = 0
     private let invalidTokenLock = NSLock()
     /// Counts a 401; true when the count just reached 10.
     func registerInvalidTokenError() -> Bool {
         invalidTokenLock.lock()
         defer { invalidTokenLock.unlock() }
-        maxErrorCountInvalidToken += 1
-        return maxErrorCountInvalidToken == 10
+        _maxErrorCountInvalidToken += 1
+        return _maxErrorCountInvalidToken == 10
     }
-    /// Requests of this instance wait here for /config and for a token refresh
-    lazy var requestCoordinator : QiscusRequestCoordinator = QiscusRequestCoordinator(qiscusCore: self)
+    /// Requests of this instance wait here for /config and for a token refresh (one per
+    /// instance, created on first use under a lock: requests may start from any thread)
+    private let requestCoordinatorLock = NSLock()
+    private var _requestCoordinator : QiscusRequestCoordinator? = nil
+    var requestCoordinator : QiscusRequestCoordinator {
+        requestCoordinatorLock.lock()
+        defer { requestCoordinatorLock.unlock() }
+        if let coordinator = _requestCoordinator { return coordinator }
+        let coordinator = QiscusRequestCoordinator(qiscusCore: self)
+        _requestCoordinator = coordinator
+        return coordinator
+    }
     /// MQTT reconnect attempts since the last MQTT connect (bounded, see RealtimeManager.disconnect(withError:))
     public var reconnectCounter : Int = 0
     /// Local db (messages, rooms, participants) is cleared every this many days, by default 7
@@ -426,13 +448,10 @@ public class QiscusCore: NSObject {
         guard let date = QiscusCore.parseTokenExpiry(tokenExpiresAt) else { return }
         // V2 compared localized relative date strings (locale dependent); compare dates instead
         guard date.timeIntervalSinceNow < 24 * 60 * 60 else { return }
+        // a 403 "unauthorized" answer already sends .isUnauthorized (NetworkManager.refreshUserToken);
+        // other failures (network, 5xx) are retried by the next request that gets a 401/403
         self.shared.refreshToken(onSuccess: { _ in }, onError: { error in
-            let message = error.message.lowercased()
-            if message == "refresh token invalid" || message == "the request timed out." {
-                return
-            }
-            let delegate = self.delegate
-            DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+            self.qiscusLogger.errorPrint("refresh expired token failed: \(error.message)")
         })
     }
     
@@ -457,14 +476,24 @@ public class QiscusCore: NSObject {
             if let date = dateFormatter.date(from: last) {
                 let dayDiff = Calendar.current.dateComponents([.day], from: date, to: Date()).day ?? 0
                 if dayDiff >= self.maxDayPeriodicClearLocalDB {
-                    self.database.clear()
+                    self.clearLocalDBNow()
                     self.config.lastClearDB = self.getTimestamp()
                 }
             }
         }else{
-            self.database.clear()
+            self.clearLocalDBNow()
             self.config.lastClearDB = self.getTimestamp()
         }
+    }
+    
+    /// Periodic clear: every room / participant / message row and the caches, done before
+    /// setup's loadData() so the caches are not filled with rows that are deleted later.
+    private func clearLocalDBNow() {
+        self.initDB.persistenStore.clearAllAndWait()
+        self.dataDBQMessage = [QMessage]()
+        self.dataDBQChatRoom = [QChatRoom]()
+        self.dataDBQParticipant = [QParticipant]()
+        self.fileManager.clearTempFolder()
     }
     
     private func getTimestamp() -> String {
@@ -567,7 +596,6 @@ public class QiscusCore: NSObject {
             self.enableAutoRefreshToken = appConfig.autoRefreshToken
             self.enableRefreshToken = appConfig.enableRefreshToken
             self.applyRealtimeConfig(appConfig)
-            self.requestCoordinator.configDidLoad()
 
             
             
@@ -617,6 +645,8 @@ public class QiscusCore: NSObject {
                     }
                 }
             }
+            // after the server (base url) of /config is applied: the held requests use it
+            self.requestCoordinator.configDidLoad()
            
             // Background sync when realtime off
             self.config.syncInterval = (appConfig.syncInterval / 1000)
@@ -967,12 +997,17 @@ public class QiscusCore: NSObject {
     private func flowLogOut(completion: @escaping () -> Void){
         self.maxErrorCountInvalidToken = 0
         if self.enableRefreshToken, let user = self.getUserData(), !user.id.isEmpty, !user.token.isEmpty {
+            let finish = {
+                // a late answer after another setUser: that login already cleared this session
+                if self.getUserData()?.token == user.token {
+                    self.stopQiscusCore()
+                }
+                completion()
+            }
             self.network.logout(userId: user.id, token: user.token, onSuccess: { _ in
-                self.stopQiscusCore()
-                completion()
+                finish()
             }, onError: { _ in
-                self.stopQiscusCore()
-                completion()
+                finish()
             })
         } else {
             self.stopQiscusCore()
@@ -1175,7 +1210,9 @@ public class QiscusCore: NSObject {
     public func openRealtimeConnection() -> Bool{
         if let user = self.getProfile() {
             self.config.isEnableDisableRealtimeManually = true
-            if self.config.isConnectedMqtt == false {
+            // also right after closeRealtimeConnection(): the connected flag is only cleared by
+            // the disconnect callback, but the manager already stopped its reconnects
+            if self.config.isConnectedMqtt == false || !realtime.wantsRealtimeConnection {
                 realtime.connect(username: user.id, password: user.token)
             }
             return true

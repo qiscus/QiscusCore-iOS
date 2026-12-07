@@ -150,16 +150,24 @@ extension NetworkManager {
 
                             }else{
                                 switch response.statusCode {
-                                case 403 where data.lowercased().contains("unauthorized. token is expired"):
-                                    // the token is refreshed (auto refresh or refreshToken): keep it pending, it is sent again
-                                    if let comment = self.qiscusCore?.database.message.find(uniqueId: uniqueTempId){
+                                case 403 where data.lowercased().contains("unauthorized. token is expired"),
+                                     408, 429, 500...599:
+                                    // expired token (refreshed, then sent again) or a transient server
+                                    // error: keep it pending so the worker sends it again
+                                    if let comment = self.qiscusCore?.database.message.find(uniqueId: uniqueTempId),
+                                       comment.status.intValue < QMessageStatus.sent.intValue {
                                         let pending = comment
                                         pending.status  = .pending
                                         self.qiscusCore?.database.message.save([pending])
                                     }
                                     completion(nil, "json: \(jsondata)")
-                                case 400...599:
+                                case 400...499:
                                     if let comment = self.qiscusCore?.database.message.find(uniqueId: uniqueTempId){
+                                        guard comment.status.intValue < QMessageStatus.sent.intValue else {
+                                            // an earlier send of it succeeded: keep that status
+                                            completion(nil, "json: \(jsondata)")
+                                            return
+                                        }
                                         let failed = comment
                                         failed.status  = .failed
                                         self.qiscusCore?.database.message.save([failed])

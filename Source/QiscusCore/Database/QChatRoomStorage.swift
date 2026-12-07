@@ -238,10 +238,16 @@ class QChatRoomStorage {
 // MARK: Local Database
 extension QChatRoomStorage {
     func find(predicate: NSPredicate) -> [QChatRoom]? {
-        guard let rooms = roomStore.find(predicate: predicate) else { return nil}
-        var results = [QChatRoom]()
-        for r in rooms {
-            results.append(map(r))
+        // fetch + read the managed objects on the context queue (callers may be on any thread)
+        guard let context = self.qiscusCore?.initDB.persistenStore.context else { return nil }
+        var results : [QChatRoom]?
+        context.performAndWait {
+            guard let rooms = roomStore.find(predicate: predicate) else { return }
+            var mapped = [QChatRoom]()
+            for r in rooms {
+                mapped.append(map(r))
+            }
+            results = mapped
         }
         return results
     }

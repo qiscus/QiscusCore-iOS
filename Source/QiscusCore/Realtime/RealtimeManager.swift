@@ -291,6 +291,11 @@ public class RealtimeManager {
         return locked { isStopped }
     }
 
+    /// connect() ran and no disconnect() / logout came after it.
+    var wantsRealtimeConnection: Bool {
+        return locked { wantsConnection && !isStopped }
+    }
+
     /// Reachability: in a Phoenix mode the Phoenix client reconnects by itself and, in
     /// `both`, a connected MQTT client must not be replaced by retryConnect's setup.
     /// False in mqtt mode (the caller keeps the existing retryConnect path).
@@ -375,9 +380,11 @@ public class RealtimeManager {
             return
         }
         guard let c = self.qiscusCore?.client else {
-            DispatchQueue.main.asyncAfter(deadline: .now()) {
+            // no MQTT client yet (setup runs after /config): try again later, like V3 did, but
+            // not after disconnect() / logout or once the QiscusCore is gone (no tight loop)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self = self, self.qiscusCore != nil, self.wantsRealtimeConnection else { return }
                 self.connectMQTT(username: username, password: password)
-                return
             }
             return
         }
@@ -890,7 +897,7 @@ public class RealtimeManager {
             // typing is received over Phoenix (didReceiveUser(typing:) -> roomTypings),
             // MQTT does not subscribe the typing topic in this mode
             guard self.qiscusCore?.config.isEnableDisableRealtimeManually == true else { return }
-            roomTypings[roomID] = onTyping
+            mqttSync { roomTypings[roomID] = onTyping }
             locked { _ = typingOnlyRooms.insert(roomID) }
             // on every call, also for a room that is already wanted: joinRoom is a no-op for a
             // joined room and the documented retry of a refused / given up / closed one
@@ -906,7 +913,7 @@ public class RealtimeManager {
                     self.appendPendingSubscribeTopic(.typing(roomID: roomID))
                     self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe event typing from room \(roomID), then queue in pending")
                 }else{
-                    self.roomTypings[roomID] = onTyping
+                    mqttSync { self.roomTypings[roomID] = onTyping }
                 }
             }else{
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {

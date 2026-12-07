@@ -61,8 +61,11 @@ class Router<endpoint: EndPoint>: NetworkRouter {
                 return
             }
             
+            // only GET is retried on a timeout: a POST may already have been applied
+            // (create room, send, refresh token rotation)
             if let nsError = error as NSError?, nsError.domain == NSURLErrorDomain,
-               nsError.code == NSURLErrorTimedOut, retryCount < Router.maxRetryCount {
+               nsError.code == NSURLErrorTimedOut, route.httpMethod == .get,
+               retryCount < Router.maxRetryCount {
                 self.qiscusCore?.qiscusLogger.debugPrint("[Router] timeout \(route.path), retry \(retryCount + 1)/\(Router.maxRetryCount)")
                 DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.5) {
                     self.perform(route, retryCount: retryCount + 1, completion: completion)
@@ -94,12 +97,16 @@ class Router<endpoint: EndPoint>: NetworkRouter {
             DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
             return false
         }
+        let tokenExpired = status == 403 && message == "unauthorized. token is expired"
         guard core.enableAutoRefreshToken else {
-            if status == 403 && message == "unauthorized. token is expired" {
+            if tokenExpired {
                 DispatchQueue.main.async { delegate?.onRefreshToken(event: .isTokenExpired) }
             }
             return false
         }
+        // only an expired token (403) or an invalid one (401) is fixed by a refresh; any
+        // other 403 (e.g. no access to a room) is the answer of the request
+        guard tokenExpired || status == 401 else { return false }
         if status == 401 && core.registerInvalidTokenError() {
             // 401 again and again (a token refreshed elsewhere): force logout and login
             DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }

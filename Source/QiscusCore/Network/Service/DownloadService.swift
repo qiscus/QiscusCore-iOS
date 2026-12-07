@@ -85,17 +85,15 @@ class DownloadService {
 
     // MARK: - Download methods called by TrackCell delegate methods
 
-    func startDownload(_ file: FileModel) {
-        // 1
+    /// `configure` sets the callbacks before the task starts, so a small file that finishes
+    /// right away still reaches them.
+    func startDownload(_ file: FileModel, configure: ((Download) -> Void)? = nil) {
         let download = Download(file: file)
-        // 2
+        configure?(download)
         download.task = downloadsSession.downloadTask(with: file.url)
-        // 3
-        download.task!.resume()
-        // 4
         download.isDownloading = true
-        // 5
         setDownload(download, for: download.file.url)
+        download.task!.resume()
     }
 
     func pauseDownload(_ file: FileModel) {
