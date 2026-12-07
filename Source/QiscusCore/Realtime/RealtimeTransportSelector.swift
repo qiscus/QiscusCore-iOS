@@ -155,7 +155,8 @@ enum RealtimeTransportSelector {
     /// throttle / retries try again later. Applying it would move a phoenix / both client to
     /// mqtt with realtime off, and an mqtt app is then never reconciled again (foreground
     /// skips it and no Phoenix socket is left for transport_changed): polling until restart.
-    /// The first load (getAppConfig) does not ask this and applies every answer, unchanged.
+    /// The first load (getAppConfig) applies every answer too, except that an unknown transport
+    /// keeps the one remembered for the app id (QiscusCore.applyFirstLoadRealtimeConfig).
     static func reloadAppliesConfig(transportKnown: Bool) -> Bool {
         return transportKnown
     }

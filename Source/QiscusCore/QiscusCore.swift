@@ -93,7 +93,8 @@ public class QiscusCore: NSObject {
         return _sessionGeneration
     }
     private var lastUnauthorizedGeneration : Int = -1
-    /// Sends onRefreshToken(.isUnauthorized) once per session (login), whoever detects it
+    /// Sends onRefreshToken(.isUnauthorized) once per session (login) until a refresh succeeds
+    /// again (rearmUnauthorized), whoever detects it
     /// (Router, refresh answer, refresh loop guard, missing refresh token).
     func notifyUnauthorized() {
         invalidTokenLock.lock()
@@ -884,6 +885,7 @@ public class QiscusCore: NSObject {
         self.eventdelegate?.onDebugEvent("InitQiscus-setup(WithAppID)", message: "start load getAppConfig \(QiscusLogger.getDateTime())")
         self.loadStoredRealtimeConfig()
         self.appConfigLoaded = false
+        self.configRetryAttempt = 0
         getAppConfig()
     }
     
@@ -910,6 +912,7 @@ public class QiscusCore: NSObject {
         self.eventdelegate?.onDebugEvent("InitQiscus-setup()", message: "start load getAppConfig \(QiscusLogger.getDateTime())")
         self.loadStoredRealtimeConfig()
         self.appConfigLoaded = false
+        self.configRetryAttempt = 0
         getAppConfig()
     }
     
@@ -946,6 +949,7 @@ public class QiscusCore: NSObject {
         self.eventdelegate?.onDebugEvent("InitQiscus-setupWithCustomServer", message: "start load getAppConfig \(QiscusLogger.getDateTime())")
         self.loadStoredRealtimeConfig()
         self.appConfigLoaded = false
+        self.configRetryAttempt = 0
         getAppConfig()
     }
 
