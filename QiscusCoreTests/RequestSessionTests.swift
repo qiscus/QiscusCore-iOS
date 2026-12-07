@@ -1,0 +1,243 @@
+//
+//  RequestSessionTests.swift
+//  QiscusCoreTests
+//
+//  A request carries the headers (user token) of the session it was made in, taken when the
+//  public API is called, not when the Router builds it after the coordinator hop / the wait
+//  for the first /config. A token refresh retry is sent with the new token.
+//  The requests go through a URLProtocol stub (no network).
+//
+
+import XCTest
+@testable import QiscusCore
+
+/// Answers every Router request from `handler` and records the user token it carried.
+final class RouterStubProtocol: URLProtocol {
+    struct Sent: Equatable {
+        let path: String
+        let token: String?
+    }
+
+    private static let lock = NSLock()
+    private static var _sent = [Sent]()
+    private static var _handler: ((URLRequest) -> (Int, String))?
+
+    static var sent: [Sent] {
+        lock.lock(); defer { lock.unlock() }
+        return _sent
+    }
+
+    static func reset(handler: @escaping (URLRequest) -> (Int, String)) {
+        lock.lock(); defer { lock.unlock() }
+        _sent = []
+        _handler = handler
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { return true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { return request }
+
+    override func startLoading() {
+        let token = request.value(forHTTPHeaderField: "QISCUS-SDK-TOKEN")
+        RouterStubProtocol.lock.lock()
+        RouterStubProtocol._sent.append(Sent(path: request.url?.path ?? "", token: token))
+        let handler = RouterStubProtocol._handler
+        RouterStubProtocol.lock.unlock()
+        let (status, body) = handler?(request) ?? (200, "{\"results\":{}}")
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+class RequestSessionTests: XCTestCase {
+
+    private static let removePath = "/remove_user_device_token"
+    private static let refreshPath = "/refresh_user_token"
+    private var cores = [QiscusCore]()
+
+    override func setUp() {
+        super.setUp()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RouterStubProtocol.self]
+        RouterSessionConfiguration.override = configuration
+        RouterStubProtocol.reset { _ in (200, "{\"results\":{\"success\":true}}") }
+    }
+
+    override func tearDown() {
+        RouterSessionConfiguration.override = nil
+        for core in cores {
+            core.config.clearConfig()
+            UserDefaults.standard.removeObject(forKey: core.config.prefix)
+        }
+        cores = []
+        super.tearDown()
+    }
+
+    /// A QiscusCore with a logged in user (no network setup: /config is loaded by the test).
+    private func makeCore(userId: String = "user-a", token: String, refreshToken: String = "") -> QiscusCore {
+        let core = QiscusCore()
+        core.appID = "unit-test-\(UUID().uuidString)"
+        core.config.appID = core.appID
+        // the realtime layer is not under test here (stopQiscusCore would talk to it)
+        core.enableRealtime = false
+        var user = QAccount()
+        user.id = userId
+        user.token = token
+        user.refreshToken = refreshToken
+        core.config.user = user
+        cores.append(core)
+        return core
+    }
+
+    private func sent(_ path: String) -> [RouterStubProtocol.Sent] {
+        return RouterStubProtocol.sent.filter { $0.path.hasSuffix(path) }
+    }
+
+    /// The widget's logout: removeDeviceToken() and right after it clearUser(). The removal is
+    /// built after clearUser() cleared the token, and must still carry the old user's token.
+    /// The removal is held for the first /config here, so it is always built after the clear
+    /// (with /config loaded only the coordinator hop separates them: a race, not a test).
+    func testRemoveDeviceTokenThenClearUserSendsTheOldToken() {
+        let core = makeCore(token: "token-a")
+        let answered = expectation(description: "removal answered")
+        core.shared.removeDeviceToken(token: "device-1", onSuccess: { success in
+            XCTAssertTrue(success)
+            answered.fulfill()
+        }, onError: { error in
+            XCTFail("removal failed: \(error.message)")
+            answered.fulfill()
+        })
+        let cleared = expectation(description: "cleared")
+        core.clearUser { _ in cleared.fulfill() }
+        wait(for: [cleared], timeout: 5)
+        XCTAssertFalse(core.hasSetupUser())
+
+        core.requestCoordinator.configDidLoad()
+        wait(for: [answered], timeout: 5)
+        XCTAssertEqual(sent(RequestSessionTests.removePath).map { $0.token }, ["token-a"])
+    }
+
+    /// A request held for the first /config while another user logs in goes out with the
+    /// token of the user it was made for, not the new user's.
+    func testARequestHeldForTheConfigKeepsTheTokenOfItsCall() {
+        let core = makeCore(token: "token-a")
+        let answered = expectation(description: "removal answered")
+        core.shared.removeDeviceToken(token: "device-1", onSuccess: { _ in
+            answered.fulfill()
+        }, onError: { error in
+            XCTFail("removal failed: \(error.message)")
+            answered.fulfill()
+        })
+        // another user logs in before the held request goes out
+        var userB = QAccount()
+        userB.id = "user-b"
+        userB.token = "token-b"
+        core.config.user = userB
+        core.bumpSessionGeneration()
+
+        XCTAssertTrue(sent(RequestSessionTests.removePath).isEmpty, "sent before the config was loaded")
+        core.requestCoordinator.configDidLoad()
+        wait(for: [answered], timeout: 5)
+        XCTAssertEqual(sent(RequestSessionTests.removePath).map { $0.token }, ["token-a"])
+    }
+
+    /// A request refused with 401 waits for the token refresh and is sent again with the NEW
+    /// token, not with the one taken when it was made.
+    func testARefreshRetryUsesTheNewToken() {
+        let core = makeCore(token: "token-old", refreshToken: "refresh-1")
+        core.enableRefreshToken = true
+        core.enableAutoRefreshToken = true
+        RouterStubProtocol.reset { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix(RequestSessionTests.refreshPath) {
+                return (200, "{\"results\":{\"token\":\"token-new\",\"refresh_token\":\"refresh-2\",\"token_expires_at\":\"\"}}")
+            }
+            if request.value(forHTTPHeaderField: "QISCUS-SDK-TOKEN") == "token-old" {
+                return (401, "{\"error\":{\"message\":\"unauthorized\"}}")
+            }
+            return (200, "{\"results\":{\"success\":true}}")
+        }
+        core.requestCoordinator.configDidLoad()
+        let answered = expectation(description: "removal answered")
+        core.shared.removeDeviceToken(token: "device-1", onSuccess: { success in
+            XCTAssertTrue(success)
+            answered.fulfill()
+        }, onError: { error in
+            XCTFail("removal failed: \(error.message)")
+            answered.fulfill()
+        })
+        wait(for: [answered], timeout: 5)
+
+        XCTAssertEqual(sent(RequestSessionTests.removePath).map { $0.token }, ["token-old", "token-new"])
+        XCTAssertEqual(sent(RequestSessionTests.refreshPath).count, 1)
+        XCTAssertEqual(core.getUserData()?.token, "token-new")
+    }
+
+    /// The token was replaced (refresh) after the request took its headers: its 401 sends it
+    /// again with the current token, without another refresh.
+    func testA401WithAReplacedTokenIsSentAgainWithoutARefresh() {
+        let core = makeCore(token: "token-1", refreshToken: "refresh-1")
+        core.enableRefreshToken = true
+        core.enableAutoRefreshToken = true
+        RouterStubProtocol.reset { request in
+            if request.value(forHTTPHeaderField: "QISCUS-SDK-TOKEN") == "token-1" {
+                return (401, "{\"error\":{\"message\":\"unauthorized\"}}")
+            }
+            return (200, "{\"results\":{\"success\":true}}")
+        }
+        let answered = expectation(description: "removal answered")
+        core.shared.removeDeviceToken(token: "device-1", onSuccess: { _ in
+            answered.fulfill()
+        }, onError: { error in
+            XCTFail("removal failed: \(error.message)")
+            answered.fulfill()
+        })
+        // same session, new token (what a refresh does) while the request is held
+        var user = core.getUserData()!
+        user.token = "token-2"
+        core.config.user = user
+        core.requestCoordinator.configDidLoad()
+        wait(for: [answered], timeout: 5)
+
+        XCTAssertEqual(sent(RequestSessionTests.removePath).map { $0.token }, ["token-1", "token-2"])
+        XCTAssertTrue(sent(RequestSessionTests.refreshPath).isEmpty)
+        XCTAssertEqual(core.maxErrorCountInvalidToken, 0)
+    }
+
+    /// A 401 of a request whose session ended (another user logged in meanwhile) is its
+    /// answer: no refresh of the new user's token, no retry with the new user's headers.
+    func testA401OfAnEndedSessionIsDeliveredAsIs() {
+        let core = makeCore(token: "token-a", refreshToken: "refresh-a")
+        core.enableRefreshToken = true
+        core.enableAutoRefreshToken = true
+        RouterStubProtocol.reset { request in
+            if request.value(forHTTPHeaderField: "QISCUS-SDK-TOKEN") == "token-a" {
+                return (401, "{\"error\":{\"message\":\"unauthorized\"}}")
+            }
+            return (200, "{\"results\":{\"success\":true}}")
+        }
+        let answered = expectation(description: "removal answered")
+        core.shared.removeDeviceToken(token: "device-1", onSuccess: { _ in
+            XCTFail("an ended session's request was sent again")
+            answered.fulfill()
+        }, onError: { _ in
+            answered.fulfill()
+        })
+        var userB = QAccount()
+        userB.id = "user-b"
+        userB.token = "token-b"
+        userB.refreshToken = "refresh-b"
+        core.config.user = userB
+        core.bumpSessionGeneration()
+        core.requestCoordinator.configDidLoad()
+        wait(for: [answered], timeout: 5)
+
+        XCTAssertEqual(sent(RequestSessionTests.removePath).map { $0.token }, ["token-a"])
+        XCTAssertTrue(sent(RequestSessionTests.refreshPath).isEmpty)
+        XCTAssertEqual(core.maxErrorCountInvalidToken, 0)
+    }
+}
