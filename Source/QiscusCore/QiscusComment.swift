@@ -65,11 +65,20 @@ extension NewQiscusCore {
     }
     
 
+    /// The user who sent a message is no longer the logged in one (clearUser(), another
+    /// login). A message of the same user logged in again is still theirs.
+    private func senderLoggedOut(_ senderId: String) -> Bool {
+        guard let current = self.qiscusCore?.getUserData()?.id, !current.isEmpty else { return true }
+        return current.lowercased() != senderId.lowercased()
+    }
+    
     
     @available(*, deprecated, message: "will soon become unavailable.")
     public func sendMessage(roomID id: String, comment: QMessage, onSuccess: @escaping (QMessage) -> Void, onError: @escaping (QError) -> Void) {
        
         guard let user = self.qiscusCore?.getProfile() else { return }
+        // the answer is only applied while this user is still the logged in one
+        let senderId = user.id
         
         if comment.name.isEmpty{
             comment.name = user.name
@@ -123,6 +132,12 @@ extension NewQiscusCore {
             
             if let commentResult = result {
                 self.qiscusCore?.sendTracker.end(_comment.uniqueId, transientFailure: false)
+                if self.senderLoggedOut(senderId) {
+                    // sent, but its user logged out meanwhile: not saved into the next session
+                    commentResult.status = .sent
+                    onSuccess(commentResult)
+                    return
+                }
                 // save in local
                 commentResult.status = .sent
                 self.qiscusCore?.database.message.save([commentResult])
@@ -136,6 +151,13 @@ extension NewQiscusCore {
                 //comment.onChange(commentResult) // view data binding
                 onSuccess(commentResult)
             }else {
+                if self.senderLoggedOut(senderId) {
+                    // its user logged out meanwhile (not sent, failed, or no answer): it is not
+                    // saved into the next session, nor kept pending to be resent as the next user
+                    self.qiscusCore?.sendTracker.end(_comment.uniqueId, transientFailure: false)
+                    onError(QError.init(message: error ?? "The user session ended before the message was sent"))
+                    return
+                }
                 let stored = self.qiscusCore?.database.message.find(uniqueId: _comment.uniqueId)?.status
                 let delivered = stored.map { $0.intValue >= QMessageStatus.sent.intValue } ?? false
                 let stillPending = failure != .alreadySent && failure != .permanent && !delivered
@@ -173,6 +195,8 @@ extension NewQiscusCore {
     ///   - completion: Response commentModel Object and error if exist.
     public func sendMessage(message: QMessage, onSuccess: @escaping (QMessage) -> Void, onError: @escaping (QError) -> Void) {
         guard let user = self.qiscusCore?.getProfile() else { return }
+        // the answer is only applied while this user is still the logged in one
+        let senderId = user.id
         
         if message.name.isEmpty{
             message.name = user.name
@@ -226,6 +250,12 @@ extension NewQiscusCore {
             
             if let commentResult = result {
                 self.qiscusCore?.sendTracker.end(_comment.uniqueId, transientFailure: false)
+                if self.senderLoggedOut(senderId) {
+                    // sent, but its user logged out meanwhile: not saved into the next session
+                    commentResult.status = .sent
+                    onSuccess(commentResult)
+                    return
+                }
                 // save in local
                 commentResult.status = .sent
                 self.qiscusCore?.database.message.save([commentResult])
@@ -239,6 +269,13 @@ extension NewQiscusCore {
                 //comment.onChange(commentResult) // view data binding
                 onSuccess(commentResult)
             }else {
+                if self.senderLoggedOut(senderId) {
+                    // its user logged out meanwhile (not sent, failed, or no answer): it is not
+                    // saved into the next session, nor kept pending to be resent as the next user
+                    self.qiscusCore?.sendTracker.end(_comment.uniqueId, transientFailure: false)
+                    onError(QError.init(message: error ?? "The user session ended before the message was sent"))
+                    return
+                }
                 let stored = self.qiscusCore?.database.message.find(uniqueId: _comment.uniqueId)?.status
                 let delivered = stored.map { $0.intValue >= QMessageStatus.sent.intValue } ?? false
                 let stillPending = failure != .alreadySent && failure != .permanent && !delivered
