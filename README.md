@@ -38,6 +38,14 @@ In order to keep QiscusCore focused specifically on core messaging implementatio
 * [Qiscus](https://github.com/qiscus) - An chat sdk with complete feature, simple, easy to integrate.
 
 
+## Requirements
+
+- iOS 13.0 or later (since 3.0.0-beta.24; QiscusRealtime 1.10.0 needs iOS 13 for its Phoenix websocket transport)
+- QiscusRealtime 1.10.0
+
+The realtime transport (MQTT, Phoenix, or both) follows the app setting from the server
+(`/config` `realtime_transport` and `realtime_url`, default MQTT). No client change is needed.
+
 ## Installation
 
 [CocoaPods](https://cocoapods.org) is a dependency manager for Cocoa projects. You can install it with the following command:
@@ -50,7 +58,7 @@ To integrate QiscusCore into your Xcode project using CocoaPods, specify it in y
 
 ```ruby
 source 'https://github.com/CocoaPods/Specs.git'
-platform :ios, '10.0'
+platform :ios, '13.0'
 use_frameworks!
 
 target '<Your Target Name>' do
