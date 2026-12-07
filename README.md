@@ -40,7 +40,7 @@ In order to keep QiscusCore focused specifically on core messaging implementatio
 
 ## Requirements
 
-- iOS 13.0 or later (since 3.0.0-beta.25; QiscusRealtime 1.10.0 needs iOS 13 for its Phoenix websocket transport)
+- iOS 13.0 or later (since 3.0.0-beta.24; QiscusRealtime 1.10.0 needs iOS 13 for its Phoenix websocket transport)
 - QiscusRealtime 1.10.0
 
 The realtime transport (MQTT, Phoenix, or both) follows the app setting from the server
@@ -55,21 +55,21 @@ them on MQTT next to Phoenix.
 Use Swift Package Manager (recommended) or Carthage.
 
 > **CocoaPods is deprecated.** CocoaPods trunk became read-only on 2 December 2026, so new
-> QiscusCore versions (3.0.0-beta.25 and later, which need QiscusRealtime 1.10.0) are not published
+> QiscusCore versions (3.0.0-beta.24 and later, which need QiscusRealtime 1.10.0) are not published
 > as pods. Versions already on trunk keep working, but they do not get the Phoenix realtime transport
 > or later fixes. Move to Swift Package Manager or Carthage.
 
 ### Swift Package Manager
 
 In Xcode: **File > Add Package Dependencies...**, enter `https://github.com/qiscus/QiscusCore-iOS.git`
-and pick the version (for example `3.0.0-beta.25`). QiscusRealtime and SwiftyJSON are resolved
+and pick the version (for example `3.0.0-beta.24`). QiscusRealtime and SwiftyJSON are resolved
 automatically.
 
 In a `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/qiscus/QiscusCore-iOS.git", exact: "3.0.0-beta.25"),
+    .package(url: "https://github.com/qiscus/QiscusCore-iOS.git", exact: "3.0.0-beta.24"),
 ],
 targets: [
     .target(name: "<Your Target Name>", dependencies: [
@@ -83,7 +83,7 @@ targets: [
 Add to your `Cartfile`:
 
 ```
-github "qiscus/QiscusCore-iOS" == 3.0.0-beta.25
+github "qiscus/QiscusCore-iOS" == 3.0.0-beta.24
 ```
 
 Then run `carthage update --use-xcframeworks --platform iOS` and add `QiscusCore.xcframework`,

@@ -26,7 +26,7 @@ class QKeychainAccess {
         let uuidKey = "\(bundleId).unique_uuid"
         switch keychain.read(itemKey: uuidKey) {
         case .found(let uuid):
-            // items stored before 3.0.0-beta.25 used WhenUnlocked: readable in the background
+            // items stored before 3.0.0-beta.24 used WhenUnlocked: readable in the background
             // (push, background fetch) only with AfterFirstUnlock
             keychain.migrateAccessibility(itemKey: uuidKey)
             return uuid
