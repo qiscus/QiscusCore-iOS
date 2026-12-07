@@ -100,6 +100,13 @@ extension NetworkManager {
     
 
     
+    /// Counts a transient send error of the message; true once it reached the limit, so the
+    /// message becomes failed instead of being resent on every heartbeat forever.
+    private func tooManyTransientErrors(_ uniqueId: String) -> Bool {
+        guard let core = self.qiscusCore else { return false }
+        return core.registerTransientSendError(uniqueId: uniqueId) >= QiscusCore.maxTransientSendErrors
+    }
+    
     /// post comment
     ///
     /// - Parameters:
@@ -110,13 +117,6 @@ extension NetworkManager {
     ///   - extras: comment extras (string on json format)
     ///   - uniqueTempId: -
     ///   - completion: @escaping when success post comment, return Optional(CommentModel) and Optional(String error message)
-    /// Counts a transient send error of the message; true once it reached the limit, so the
-    /// message becomes failed instead of being resent on every heartbeat forever.
-    private func tooManyTransientErrors(_ uniqueId: String) -> Bool {
-        guard let core = self.qiscusCore else { return false }
-        return core.registerTransientSendError(uniqueId: uniqueId) >= QiscusCore.maxTransientSendErrors
-    }
-    
     func postComment(roomId: String, type: String = "text", message: String, payload: [String:Any]? = nil, extras: [String:Any]? = nil, uniqueTempId: String = "", completion: @escaping(QMessage?, String?) -> Void) {
         commentRouter.request(.postComment(topicId: roomId, type: type, message: message, payload: payload, extras: extras, uniqueTempId: uniqueTempId)) { (data, response, error) in
             if error != nil {
@@ -142,6 +142,7 @@ extension NetworkManager {
                             
                             let data = "json: \(jsondata)"
                             if data.range(of:"comment already exist") != nil {
+                                self.qiscusCore?.clearTransientSendErrors(uniqueId: uniqueTempId)
                                 if let comment = self.qiscusCore?.database.message.find(uniqueId: uniqueTempId){
                                     let sent = comment
                                     sent.status  = .sent
@@ -174,6 +175,8 @@ extension NetworkManager {
                                     }
                                     completion(nil, "json: \(jsondata)")
                                 case 400...599:
+                                    // failed for good: a manual resend starts counting again
+                                    self.qiscusCore?.clearTransientSendErrors(uniqueId: uniqueTempId)
                                     if let comment = self.qiscusCore?.database.message.find(uniqueId: uniqueTempId){
                                         guard comment.status.intValue < QMessageStatus.sent.intValue else {
                                             // an earlier send of it succeeded: keep that status

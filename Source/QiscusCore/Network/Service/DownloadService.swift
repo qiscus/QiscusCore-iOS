@@ -47,7 +47,7 @@ class DownloadService {
     // This dictionary is touched from at least three different threads:
     //   - com.apple.NSURLSession-delegate (didWriteData, didFinishDownloadingTo)
     //   - DispatchQueue.global(qos: .background) (NetworkManager.download → startDownload)
-    //   - DispatchQueue.main (NetworkManager.onProgressDownload closure iterating entries)
+    //   - DispatchQueue.main (callers reading a snapshot)
     // Unsynchronized mutation corrupts the Swift Dictionary storage and
     // crashes inside `_swift_release_dealloc` when a Download reference
     // is released with a broken refcount.

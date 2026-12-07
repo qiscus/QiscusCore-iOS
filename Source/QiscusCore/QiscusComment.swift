@@ -17,7 +17,7 @@ extension NewQiscusCore {
     private func isPermanentSendError(_ error: String?) -> Bool {
         guard let error = error else { return false }
         // expired user token: kept pending until the token was refreshed
-        if error.lowercased().contains("token is expired") {
+        if NetworkManager.isTokenExpiredMessage(error) {
             return false
         }
         return error.contains("Validation error")
@@ -156,6 +156,12 @@ extension NewQiscusCore {
                     // an earlier send of the same message already succeeded: never downgrade it
                     _comment.status = stored
                     onError(QError.init(message: error ?? "Message already sent"))
+                }else if error?.hasPrefix("json:") == true && stored == .failed {
+                    // the network layer gave up on it (4xx, or too many server errors)
+                    let _failed = _comment
+                    _failed.status  = .failed
+                    self.qiscusCore?.database.message.save([_failed])
+                    onError(QError.init(message: error ?? "Failed to send message"))
                 }else if error?.hasPrefix("json:") == true && stored == .pending {
                     // server error the network layer kept pending (5xx / 408 / 429 / expired token)
                     let _pending = _comment
@@ -258,6 +264,12 @@ extension NewQiscusCore {
                     // an earlier send of the same message already succeeded: never downgrade it
                     _comment.status = stored
                     onError(QError.init(message: error ?? "Message already sent"))
+                }else if error?.hasPrefix("json:") == true && stored == .failed {
+                    // the network layer gave up on it (4xx, or too many server errors)
+                    let _failed = _comment
+                    _failed.status  = .failed
+                    self.qiscusCore?.database.message.save([_failed])
+                    onError(QError.init(message: error ?? "Failed to send message"))
                 }else if error?.hasPrefix("json:") == true && stored == .pending {
                     // server error the network layer kept pending (5xx / 408 / 429 / expired token)
                     let _pending = _comment
