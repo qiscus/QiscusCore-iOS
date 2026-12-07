@@ -353,6 +353,10 @@ public class QiscusCore: NSObject {
                 
                 if let reachable = self.reachability {
                     if reachable.isReachable {
+                        // a failed first /config is asked again as soon as the network is back
+                        if !self.realtimeConfig.fromServer {
+                            self.retryAppConfigNow()
+                        }
                         
                         DispatchQueue.main.asyncAfter(deadline: .now()+3, execute: {
                             if self.hasSetupUser() && self.config.isConnectedMqtt == false && self.isRealtimeEnabled == true {
@@ -556,6 +560,78 @@ public class QiscusCore: NSObject {
         realtimeConfigLock.lock()
         realtimeConfigStorage = state
         realtimeConfigLock.unlock()
+        // remembered for the next launch, in case /config fails then
+        if appConfig.realtimeTransportKnown {
+            self.config.storedRealtimeTransport = appConfig.realtimeTransport.rawValue
+            self.config.storedRealtimeURL = appConfig.realtimeURL
+        }
+    }
+
+    /// Until /config answers, the transport is the one this app id had last time (mqtt when
+    /// none): a "phoenix" app has no usable MQTT broker, so a failed /config at cold start must
+    /// not leave it on MQTT for the whole process. `fromServer` stays false.
+    func loadStoredRealtimeConfig() {
+        let transport = QiscusRealtimeTransportMode.from(self.config.storedRealtimeTransport)
+        let storedURL = self.config.storedRealtimeURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = QiscusRealtimeTransportMode.isValidRealtimeURL(storedURL) ? (storedURL ?? "") : ""
+        realtimeConfigLock.lock()
+        realtimeConfigStorage = RealtimeConfigState(transport: transport, url: url, fromServer: false)
+        realtimeConfigLock.unlock()
+    }
+
+    // MARK: retry of a failed first /config (main queue)
+    private var configRetryAttempt = 0
+    private var configRetryScheduled = false
+    private var configRetryInFlight = false
+
+    /// The first /config failed: try again with backoff (15 s, 30 s, ... 5 min) and on
+    /// reachability until one answers. Without it refresh token, sync flags and the realtime
+    /// transport would stay on their defaults for the whole process.
+    private func scheduleConfigRetry() {
+        guard !configRetryScheduled, !self.realtimeConfig.fromServer else { return }
+        configRetryScheduled = true
+        let delay = min(15 * Double(1 << min(configRetryAttempt, 5)), 300)
+        configRetryAttempt += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self = self else { return }
+            self.configRetryScheduled = false
+            self.retryAppConfigNow()
+        }
+    }
+
+    func retryAppConfigNow() {
+        guard !configRetryInFlight, !self.realtimeConfig.fromServer, self.config.appID != nil else { return }
+        configRetryInFlight = true
+        network.getAppConfig(onSuccess: { (appConfig) in
+            self.configRetryInFlight = false
+            self.configRetryAttempt = 0
+            self.applyRecoveredAppConfig(appConfig)
+        }, onError: { (error) in
+            self.configRetryInFlight = false
+            self.qiscusLogger.errorPrint("retry /config failed, \(error.message)")
+            self.scheduleConfigRetry()
+        })
+    }
+
+    /// A late first /config answer: same fields as getAppConfig(), on the timers and realtime
+    /// client the failed load already started.
+    private func applyRecoveredAppConfig(_ appConfig: AppConfigModel) {
+        self.enableEventReport = appConfig.enableEventReport
+        self.enableSync = appConfig.enableSync
+        self.enableSyncEvent = appConfig.enableSyncEvent
+        self.enableAutoRefreshToken = appConfig.autoRefreshToken
+        self.enableRefreshToken = appConfig.enableRefreshToken
+        if let oldConfig = self.config.server, appConfig.baseURL != "",
+           oldConfig.url.absoluteString.range(of: appConfig.baseURL) == nil,
+           let url = URL(string: appConfig.baseURL) {
+            self.config.server = QiscusServer(url: url, realtimeURL: oldConfig.realtimeURL, realtimePort: 1885, brokerLBUrl: oldConfig.brokerLBUrl)
+        }
+        self.applyBrokerConfig(appConfig)
+        self.applyRealtimeConfig(appConfig)
+        if self.hasSetupUser() {
+            self.checkExpiredToken()
+        }
+        DispatchQueue.main.async { self.realtime.configReloaded() }
     }
 
     /// Broker part of /config, applied again on a reload: a transport change flips
@@ -708,6 +784,9 @@ public class QiscusCore: NSObject {
             self.heartBeatForSync()
             
             self.setupReachability()
+            
+            // try /config again until it answers
+            self.scheduleConfigRetry()
         }
     }
     
@@ -738,6 +817,7 @@ public class QiscusCore: NSObject {
         
         self.eventdelegate?.onDebugEvent("InitQiscus-setup(WithAppID)", message: "finish loadData() \(QiscusLogger.getDateTime())")
         self.eventdelegate?.onDebugEvent("InitQiscus-setup(WithAppID)", message: "start load getAppConfig \(QiscusLogger.getDateTime())")
+        self.loadStoredRealtimeConfig()
         getAppConfig()
     }
     
@@ -762,6 +842,7 @@ public class QiscusCore: NSObject {
         
         self.eventdelegate?.onDebugEvent("InitQiscus-setup()", message: "finish loadData() \(QiscusLogger.getDateTime())")
         self.eventdelegate?.onDebugEvent("InitQiscus-setup()", message: "start load getAppConfig \(QiscusLogger.getDateTime())")
+        self.loadStoredRealtimeConfig()
         getAppConfig()
     }
     
@@ -796,6 +877,7 @@ public class QiscusCore: NSObject {
         
         self.eventdelegate?.onDebugEvent("InitQiscus-setupWithCustomServer", message: "finish loadData() \(QiscusLogger.getDateTime())")
         self.eventdelegate?.onDebugEvent("InitQiscus-setupWithCustomServer", message: "start load getAppConfig \(QiscusLogger.getDateTime())")
+        self.loadStoredRealtimeConfig()
         getAppConfig()
     }
 

@@ -262,6 +262,17 @@ public class ConfigManager : NSObject {
         return defaults.string(forKey: filename("deviceToken")) ?? nil
     }
     
+    /// Last realtime_transport / realtime_url of /config for this app id. Kept on logout (they
+    /// belong to the app, not the user) and used until /config answers (see QiscusCore).
+    var storedRealtimeTransport : String? {
+        get { return UserDefaults.standard.string(forKey: filename("realtimeTransport")) }
+        set { UserDefaults.standard.set(newValue, forKey: filename("realtimeTransport")) }
+    }
+    var storedRealtimeURL : String? {
+        get { return UserDefaults.standard.string(forKey: filename("realtimeURL")) }
+        set { UserDefaults.standard.set(newValue, forKey: filename("realtimeURL")) }
+    }
+    
     var lastClearDB : String?{
         get{
            return getLastClearDB()

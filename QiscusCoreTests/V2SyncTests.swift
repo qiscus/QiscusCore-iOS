@@ -211,3 +211,35 @@ class QiscusSendTrackerTests: XCTestCase {
         XCTAssertTrue(tracker.isDue("b", now: 0))
     }
 }
+
+class StoredRealtimeConfigTests: XCTestCase {
+
+    /// /config may fail at cold start: the transport this app id had last time is used meanwhile.
+    func testTheLastRealtimeTransportOfTheAppIsUsedUntilConfigAnswers() {
+        let core = QiscusCore()
+        core.appID = "unit-test-\(UUID().uuidString)"
+        defer {
+            core.config.storedRealtimeTransport = nil
+            core.config.storedRealtimeURL = nil
+        }
+        core.loadStoredRealtimeConfig()
+        XCTAssertEqual(core.realtimeConfig.transport, .mqtt)
+        XCTAssertFalse(core.realtimeConfig.fromServer)
+
+        core.applyRealtimeConfig(AppConfigModel(json: JSON(parseJSON: "{\"realtime_transport\":\"phoenix\",\"realtime_url\":\"wss://realtime.qiscus.com\"}")))
+        XCTAssertTrue(core.realtimeConfig.fromServer)
+
+        // next launch, before /config answers
+        let nextLaunch = QiscusCore()
+        nextLaunch.appID = core.appID
+        nextLaunch.loadStoredRealtimeConfig()
+        XCTAssertEqual(nextLaunch.realtimeConfig.transport, .phoenix)
+        XCTAssertEqual(nextLaunch.realtimeConfig.url, "wss://realtime.qiscus.com")
+        XCTAssertFalse(nextLaunch.realtimeConfig.fromServer)
+
+        // an unknown transport (sdk-api without its route table) is not remembered
+        core.applyRealtimeConfig(AppConfigModel(json: JSON(parseJSON: "{\"realtime_transport\":\"unknown\"}")))
+        nextLaunch.loadStoredRealtimeConfig()
+        XCTAssertEqual(nextLaunch.realtimeConfig.transport, .phoenix)
+    }
+}
