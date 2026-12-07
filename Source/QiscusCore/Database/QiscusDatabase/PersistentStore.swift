@@ -45,7 +45,8 @@ class PresistentStore {
                  container.loadPersistentStores(completionHandler: { (storeDescription, error) in
                      container.viewContext.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
                      
-                     // Auto merge changes saved by other contexts of this container
+                     // Merge saves of this container's other contexts (background batch work)
+                     // into the viewContext. Only this container: several cores live in one process.
                      container.viewContext.automaticallyMergesChangesFromParent = true
                      
                      if let error = error as NSError? {
@@ -53,23 +54,6 @@ class PresistentStore {
                      }
                  })
                  
-                 // Merge saves of THIS container's other contexts into its viewContext.
-                 // Runs once per container (it is cached per core below); several
-                 // cores live in one process, so saves from other containers are ignored.
-                 NotificationCenter.default.addObserver(
-                     forName: .NSManagedObjectContextDidSave,
-                     object: nil,
-                     queue: nil
-                 ) { [weak container] notification in
-                     guard let container = container,
-                           let context = notification.object as? NSManagedObjectContext,
-                           context !== container.viewContext,
-                           context.persistentStoreCoordinator === container.persistentStoreCoordinator else { return }
-                     
-                     container.viewContext.perform {
-                         container.viewContext.mergeChanges(fromContextDidSave: notification)
-                     }
-                 }
                  
                  self.qiscusCore!._persistentContainer = container
                 return self.qiscusCore!._persistentContainer!
@@ -199,8 +183,12 @@ class PresistentStore {
             }
         }
         
-        if let firstError = validationErrors.first {
-            throw firstError
+        // all of them, so the recovery drops every invalid object in one round
+        if validationErrors.count == 1, let only = validationErrors.first {
+            throw only
+        } else if !validationErrors.isEmpty {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSValidationMultipleErrorsError,
+                          userInfo: [NSDetailedErrorsKey: validationErrors])
         }
     }
     
@@ -263,18 +251,11 @@ class PresistentStore {
     /// is tried once more, so one bad object does not throw away every other pending change
     /// of the shared viewContext. Falls back to a rollback when they cannot be identified.
     private static func recoverFromSaveError(_ error: NSError, in context: NSManagedObjectContext, logger: QiscusLogger?) {
-        var failed = [NSManagedObject]()
-        if let object = error.userInfo[NSValidationObjectErrorKey] as? NSManagedObject {
-            failed.append(object)
-        }
-        if let detailedErrors = error.userInfo[NSDetailedErrorsKey] as? [NSError] {
-            for detail in detailedErrors {
-                if let object = detail.userInfo[NSValidationObjectErrorKey] as? NSManagedObject {
-                    failed.append(object)
-                }
-            }
-        }
-        if !failed.isEmpty {
+        var current = error
+        // bounded: every round drops the objects the last error named, then saves again
+        for _ in 0..<5 {
+            let failed = failedObjects(in: current)
+            if failed.isEmpty { break }
             failed.forEach { object in
                 if object.isInserted {
                     // refresh does not drop a new object: delete it instead
@@ -286,12 +267,29 @@ class PresistentStore {
             do {
                 try context.save()
                 return
-            } catch {
-                logger?.errorPrint("Save retry failed: \(error)")
+            } catch let next as NSError {
+                logger?.errorPrint("Save retry failed: \(next)")
+                current = next
             }
         }
         context.rollback()
         context.refreshAllObjects()
+    }
+    
+    /// Objects named by a Core Data save / validation error (also inside NSDetailedErrorsKey).
+    private static func failedObjects(in error: NSError) -> [NSManagedObject] {
+        var failed = [NSManagedObject]()
+        if let object = error.userInfo[NSValidationObjectErrorKey] as? NSManagedObject {
+            failed.append(object)
+        }
+        if let detailedErrors = error.userInfo[NSDetailedErrorsKey] as? [NSError] {
+            for detail in detailedErrors {
+                if let object = detail.userInfo[NSValidationObjectErrorKey] as? NSManagedObject {
+                    failed.append(object)
+                }
+            }
+        }
+        return failed
     }
     
     private static func handleSaveError(_ error: NSError, in context: NSManagedObjectContext, logger: QiscusLogger?) {
