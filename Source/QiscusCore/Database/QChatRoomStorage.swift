@@ -336,7 +336,8 @@ extension QChatRoomStorage {
             
             result.id            = core.id
             result.uniqueId      = core.uniqueId
-            result.unreadCount   = Int16(core.unreadCount)
+            // Int16 attribute: clamp instead of trapping on counts > 32767 (V2 moved to Int64, needs a model migration)
+            result.unreadCount   = Int16(clamping: core.unreadCount)
             result.name          = core.name
             result.avatarUrl     = core.avatarUrl?.absoluteString ?? ""
             result.options       = core.extras
