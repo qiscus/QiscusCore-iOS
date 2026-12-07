@@ -79,30 +79,35 @@ extension Room {
     
     /// Clear all member data
     func clear() {
-        qiscusDatabase.persistenStore.context.perform({
-            let fetchRequest:NSFetchRequest<Room> = Room.fetchRequest()
+        let context = qiscusDatabase.persistenStore.context
+        context.perform {
+            let fetchRequest: NSFetchRequest<NSFetchRequestResult> = Room.fetchRequest()
+            let deleteRequest = NSBatchDeleteRequest(fetchRequest: fetchRequest)
+            deleteRequest.resultType = .resultTypeObjectIDs
+
             do {
-                let delete = NSBatchDeleteRequest(fetchRequest: fetchRequest as! NSFetchRequest<NSFetchRequestResult>)
-                try  self.qiscusDatabase.persistenStore.context.execute(delete)
+                let result = try context.execute(deleteRequest) as? NSBatchDeleteResult
+                if let objectIDs = result?.result as? [NSManagedObjectID] {
+                    let changes: [AnyHashable: Any] = [NSDeletedObjectsKey: objectIDs]
+                    NSManagedObjectContext.mergeChanges(
+                        fromRemoteContextSave: changes,
+                        into: [context]
+                    )
+                }
+                try context.save()
             } catch {
-                // failed to clear data
+                self.qiscusCore?.qiscusLogger.errorPrint("Failed to clear Room data: \(error.localizedDescription)")
             }
-            
-        })
-        
-//        let fetchRequest:NSFetchRequest<Room> = Room.fetchRequest()
-//        let delete = NSBatchDeleteRequest(fetchRequest: fetchRequest as! NSFetchRequest<NSFetchRequestResult>)
-//        do {
-//            try  QiscusDatabase.context.execute(delete)
-//        } catch  {
-//            // failed to clear data
-//        }
+        }
     }
     
     // non static
      func remove() {
-        qiscusDatabase.persistenStore.context.delete(self)
-        self.save()
+        let context = qiscusDatabase.persistenStore.context
+        context.perform {
+            context.delete(self)
+            self.save()
+        }
     }
     
      func update() {

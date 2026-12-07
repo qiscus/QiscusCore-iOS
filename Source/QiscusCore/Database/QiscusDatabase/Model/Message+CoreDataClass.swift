@@ -110,8 +110,11 @@ extension Message {
     
     // non static
      func remove() {
-        qiscusDatabase.persistenStore.context.delete(self)
-        self.save()
+        let context = qiscusDatabase.persistenStore.context
+        context.perform {
+            context.delete(self)
+            self.save()
+        }
     }
     
      func update() {

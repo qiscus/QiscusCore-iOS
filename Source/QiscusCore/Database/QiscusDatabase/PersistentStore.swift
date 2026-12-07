@@ -141,22 +141,45 @@ class PresistentStore {
     
     func clear() {
         do {
-            if #available(iOS 10.0, *) {
-                try persistentContainer.persistentStoreCoordinator.managedObjectModel.entities.forEach({ (entity) in
-                    if let name = entity.name {
-                        let fetch = NSFetchRequest<NSFetchRequestResult>(entityName: name)
-                        let request = NSBatchDeleteRequest(fetchRequest: fetch)
-                        try context.execute(request)
-                    }
-                })
-            } else {
-                // Fallback on earlier versions
+            // Make sure there are no pending changes in the context
+            if context.hasChanges {
+                context.reset()
             }
-            try context.save()
+
+            if #available(iOS 10.0, *) {
+                for entity in persistentContainer.managedObjectModel.entities {
+                    guard let name = entity.name else { continue }
+
+                    let fetch = NSFetchRequest<NSFetchRequestResult>(entityName: name)
+                    let request = NSBatchDeleteRequest(fetchRequest: fetch)
+                    request.resultType = .resultTypeObjectIDs
+
+                    let result = try context.execute(request) as? NSBatchDeleteResult
+                    if let objectIDs = result?.result as? [NSManagedObjectID] {
+                        let changes = [NSDeletedObjectsKey: objectIDs]
+                        // Merge so the context stays consistent with the store
+                        NSManagedObjectContext.mergeChanges(
+                            fromRemoteContextSave: changes,
+                            into: [context]
+                        )
+                    }
+                }
+            } else {
+                // Fallback iOS < 10: manual fetch + delete
+                let context = self.context
+                for entity in context.persistentStoreCoordinator?.managedObjectModel.entities ?? [] {
+                    guard let name = entity.name else { continue }
+                    let fetch = NSFetchRequest<NSFetchRequestResult>(entityName: name)
+                    let objects = try context.fetch(fetch) as? [NSManagedObject] ?? []
+                    for obj in objects {
+                        context.delete(obj)
+                    }
+                }
+                try context.save()
+            }
         } catch {
             let saveError = error as NSError
-            print("Unable to clear DB")
-            print("\(saveError), \(saveError.localizedDescription)")
+            qiscusCore?.qiscusLogger.errorPrint("Unable to clear DB: \(saveError), \(saveError.localizedDescription)")
         }
     }
 }
