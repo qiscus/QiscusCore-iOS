@@ -10,46 +10,76 @@ import UIKit
 
 class QKeychainAccess {
 
-    /// Creates a new unique device identifier (identifierForVendor) or returns the one
-    /// stored in the keychain earlier, so it survives a reinstall.
+    enum ReadResult: Equatable {
+        case found(String)
+        case notFound
+        /// keychain not readable right now (e.g. errSecInteractionNotAllowed before the first
+        /// unlock): the stored id must not be replaced
+        case unavailable(OSStatus)
+    }
+
+    /// The device id: identifierForVendor stored in the keychain, so it survives a reinstall.
+    /// A new one is stored only when there is none (errSecItemNotFound); when the keychain
+    /// cannot be read right now the current identifierForVendor is returned without storing it.
     static func getUUID(bundleId : String) -> String? {
         let keychain = QKeychainAccess()
         let uuidKey = "\(bundleId).unique_uuid"
-        if let uuid = try? keychain.queryKeychainData(itemKey: uuidKey) {
+        switch keychain.read(itemKey: uuidKey) {
+        case .found(let uuid):
+            // items stored before 3.0.0-beta.24 used WhenUnlocked: readable in the background
+            // (push, background fetch) only with AfterFirstUnlock
+            keychain.migrateAccessibility(itemKey: uuidKey)
             return uuid
+        case .unavailable:
+            return UIDevice.current.identifierForVendor?.uuidString
+        case .notFound:
+            guard let newId = UIDevice.current.identifierForVendor?.uuidString else {
+                return nil
+            }
+            keychain.add(itemKey: uuidKey, itemValue: newId)
+            return newId
         }
-        guard let newId = UIDevice.current.identifierForVendor?.uuidString else {
-            return nil
-        }
-        try? keychain.addKeychainData(itemKey: uuidKey, itemValue: newId)
-        return newId
     }
 
-    func addKeychainData(itemKey: String, itemValue: String) throws {
+    private static let accessible = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+
+    func add(itemKey: String, itemValue: String) {
         guard let valueData = itemValue.data(using: .utf8) else {
             return
         }
-        //delete old value if stored first
-        try? deleteKeychainData(itemKey: itemKey)
-
         let queryAdd: [String: AnyObject] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccount as String: itemKey as AnyObject,
             kSecValueData as String: valueData as AnyObject,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked
+            kSecAttrAccessible as String: QKeychainAccess.accessible
         ]
-        _ = SecItemAdd(queryAdd as CFDictionary, nil)
+        let status = SecItemAdd(queryAdd as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            let query: [String: AnyObject] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrAccount as String: itemKey as AnyObject
+            ]
+            let update: [String: AnyObject] = [
+                kSecValueData as String: valueData as AnyObject,
+                kSecAttrAccessible as String: QKeychainAccess.accessible
+            ]
+            _ = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        }
     }
 
-    func deleteKeychainData(itemKey: String) throws {
-        let queryDelete: [String: AnyObject] = [
+    /// Moves an existing item to AfterFirstUnlockThisDeviceOnly (keeps its value).
+    func migrateAccessibility(itemKey: String) {
+        let query: [String: AnyObject] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccount as String: itemKey as AnyObject
         ]
-        _ = SecItemDelete(queryDelete as CFDictionary)
+        let update: [String: AnyObject] = [
+            kSecAttrAccessible as String: QKeychainAccess.accessible
+        ]
+        _ = SecItemUpdate(query as CFDictionary, update as CFDictionary)
     }
 
-    func queryKeychainData (itemKey: String) throws -> String? {
+    func read(itemKey: String) -> ReadResult {
         let queryLoad: [String: AnyObject] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccount as String: itemKey as AnyObject,
@@ -57,15 +87,18 @@ class QKeychainAccess {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var result: AnyObject?
-        let resultCodeLoad = withUnsafeMutablePointer(to: &result) {
+        let status = withUnsafeMutablePointer(to: &result) {
             SecItemCopyMatching(queryLoad as CFDictionary, UnsafeMutablePointer($0))
         }
-        if resultCodeLoad != errSecSuccess {
-            return nil
+        if status == errSecItemNotFound {
+            return .notFound
         }
-        guard let resultVal = result as? Data, let keyValue = String(data: resultVal, encoding: .utf8), !keyValue.isEmpty else {
-            return nil
+        guard status == errSecSuccess else {
+            return .unavailable(status)
         }
-        return keyValue
+        guard let data = result as? Data, let value = String(data: data, encoding: .utf8), !value.isEmpty else {
+            return .notFound
+        }
+        return .found(value)
     }
 }
