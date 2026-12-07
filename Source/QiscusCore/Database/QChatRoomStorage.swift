@@ -238,10 +238,30 @@ class QChatRoomStorage {
 // MARK: Local Database
 extension QChatRoomStorage {
     func find(predicate: NSPredicate) -> [QChatRoom]? {
-        guard let rooms = roomStore.find(predicate: predicate) else { return nil}
-        var results = [QChatRoom]()
-        for r in rooms {
-            results.append(map(r))
+        // fetch + read the managed objects on the context queue (callers may be on any thread)
+        guard let context = self.qiscusCore?.initDB.persistenStore.context else { return nil }
+        var results : [QChatRoom]?
+        context.performAndWait {
+            guard let rooms = roomStore.find(predicate: predicate) else { return }
+            var mapped = [QChatRoom]()
+            for r in rooms {
+                mapped.append(map(r))
+            }
+            results = mapped
+        }
+        return results
+    }
+    
+    func find(limit : Int, offset : Int) -> [QChatRoom]? {
+        guard let context = self.qiscusCore?.initDB.persistenStore.context else { return nil }
+        var results : [QChatRoom]?
+        context.performAndWait {
+            guard let rooms = roomStore.find(limit: limit, offset: offset) else { return }
+            var mapped = [QChatRoom]()
+            for r in rooms {
+                mapped.append(map(r))
+            }
+            results = mapped
         }
         return results
     }
@@ -294,33 +314,74 @@ extension QChatRoomStorage {
     ///   - data: db model, if exist just update falue
     /// - Returns: db object
     internal func map(_ core: QChatRoom, data: Room? = nil) -> Room {
-        var result : Room
-        if let _result = data {
-            result = _result // Update data
-        }else {
-            if let db = roomStore.find(predicate: NSPredicate(format: "id = %@", core.id))?.first {
-                result = db
-            }else{
-                 result = roomStore.generate() // prepare create new
-            }
-        }
-        result.id            = core.id
-        result.uniqueId      = core.uniqueId
-        result.unreadCount   = Int16(core.unreadCount)
-        result.name          = core.name
-        result.avatarUrl     = core.avatarUrl?.absoluteString ?? ""
-        result.options       = core.extras
-        result.lastCommentId = core.lastComment?.id
-        result.type          = core.type.rawValue
-        // participants
-        if let participants = core.participants {
-            for p in participants {
-                if let member = self.qiscusCore?.database.participant.map(p){
-                     result.addToParticipants(member)
+        let context = self.qiscusCore!.initDB.persistenStore.context
+        var result : Room!
+        
+        // Lookup/create and property writes run on this core's context queue
+        context.performAndWait {
+            if let _result = data {
+                result = _result // Update data
+            }else {
+                if let db = roomStore.find(predicate: NSPredicate(format: "id = %@", core.id))?.first {
+                    result = db
+                }else{
+                     result = roomStore.generate() // prepare create new
                 }
             }
+            
+            // Validate room
+            guard !result.isDeleted, result.managedObjectContext != nil else {
+                self.qiscusCore?.qiscusLogger.errorPrint("Room is invalid, skip mapping roomId = \(core.id)")
+                return
+            }
+            
+            // Refresh if existing
+            if !result.isInserted {
+                context.refresh(result, mergeChanges: true)
+            }
+            
+            result.id            = core.id
+            result.uniqueId      = core.uniqueId
+            // Int16 attribute: clamp instead of trapping on counts > 32767 (V2 moved to Int64, needs a model migration)
+            result.unreadCount   = Int16(clamping: core.unreadCount)
+            result.name          = core.name
+            result.avatarUrl     = core.avatarUrl?.absoluteString ?? ""
+            result.options       = core.extras
+            result.lastCommentId = core.lastComment?.id
+            result.type          = core.type.rawValue
+            // participants
+            updateParticipants(for: result, participants: core.participants)
+            
+            // Process pending changes
+            context.processPendingChanges()
         }
         return result
+    }
+    
+    /// Replace the room participants relationship once, reusing valid
+    /// existing Participant objects. Must run on the context queue.
+    private func updateParticipants(for room: Room, participants: [QParticipant]?) {
+        guard let participants = participants, !participants.isEmpty else {
+            return
+        }
+        guard let participantDB = self.qiscusCore?.database.participant else { return }
+        
+        let existingParticipants = room.participants?.allObjects as? [Participant] ?? []
+        var newParticipants = Set<Participant>()
+        
+        for p in participants {
+            if let existing = existingParticipants.first(where: { $0.id == p.id }),
+               !existing.isDeleted, existing.managedObjectContext != nil {
+                // Update existing participant
+                newParticipants.insert(participantDB.map(p, data: existing))
+            } else {
+                // Create new (or replace an invalid one)
+                newParticipants.insert(participantDB.map(p))
+            }
+        }
+        
+        // Set relationship once
+        room.participants = NSSet(set: newParticipants)
     }
     
     private func map(_ room: Room) -> QChatRoom {

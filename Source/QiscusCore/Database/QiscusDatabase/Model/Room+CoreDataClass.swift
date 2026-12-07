@@ -77,31 +77,51 @@ extension Room {
         }
     }
     
+    func find(limit : Int, offset : Int) -> [Room]? {
+        let fetchRequest:NSFetchRequest<Room> = Room.fetchRequest()
+        fetchRequest.fetchLimit = limit
+        fetchRequest.fetchOffset = offset
+        // skip placeholder rows without id (e.g. the core's roomPersistens handle)
+        fetchRequest.predicate = NSPredicate(format: "id != nil AND id != ''")
+        fetchRequest.sortDescriptors = [NSSortDescriptor(keyPath: \Room.lastCommentId, ascending: false)]
+        do {
+            return try  self.qiscusDatabase.persistenStore.context.fetch(fetchRequest)
+        } catch  {
+            return nil
+        }
+    }
+    
     /// Clear all member data
     func clear() {
-        qiscusDatabase.persistenStore.context.perform({
-            let fetchRequest:NSFetchRequest<Room> = Room.fetchRequest()
+        let context = qiscusDatabase.persistenStore.context
+        context.perform {
+            let fetchRequest: NSFetchRequest<NSFetchRequestResult> = Room.fetchRequest()
+            let deleteRequest = NSBatchDeleteRequest(fetchRequest: fetchRequest)
+            deleteRequest.resultType = .resultTypeObjectIDs
+
             do {
-                let delete = NSBatchDeleteRequest(fetchRequest: fetchRequest as! NSFetchRequest<NSFetchRequestResult>)
-                try  self.qiscusDatabase.persistenStore.context.execute(delete)
+                let result = try context.execute(deleteRequest) as? NSBatchDeleteResult
+                if let objectIDs = result?.result as? [NSManagedObjectID] {
+                    let changes: [AnyHashable: Any] = [NSDeletedObjectsKey: objectIDs]
+                    NSManagedObjectContext.mergeChanges(
+                        fromRemoteContextSave: changes,
+                        into: [context]
+                    )
+                }
+                try context.save()
             } catch {
-                // failed to clear data
+                self.qiscusCore?.qiscusLogger.errorPrint("Failed to clear Room data: \(error.localizedDescription)")
             }
-            
-        })
-        
-//        let fetchRequest:NSFetchRequest<Room> = Room.fetchRequest()
-//        let delete = NSBatchDeleteRequest(fetchRequest: fetchRequest as! NSFetchRequest<NSFetchRequestResult>)
-//        do {
-//            try  QiscusDatabase.context.execute(delete)
-//        } catch  {
-//            // failed to clear data
-//        }
+        }
     }
     
     // non static
      func remove() {
-        qiscusDatabase.persistenStore.context.delete(self)
+        let context = qiscusDatabase.persistenStore.context
+        // delete now (inline on main) so a fetch right after does not see it; save async
+        context.performAndWait {
+            context.delete(self)
+        }
         self.save()
     }
     

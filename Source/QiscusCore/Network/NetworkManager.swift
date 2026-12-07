@@ -20,6 +20,16 @@ enum NetworkResponse:String {
     case unableToDecode = "Response not JSON or undefined."
 }
 
+/// Why a message send failed, decided by the network layer (postComment).
+enum SendFailureKind {
+    /// no answer, 5xx, 408, 429 or an expired token: stays pending, sent again later
+    case transient
+    /// any other 4xx: sending again fails the same way, the message becomes failed
+    case permanent
+    /// the server already has this message ("comment already exist"): it is sent
+    case alreadySent
+}
+
 enum Result<String>{
     case success
     case failure(String)
@@ -315,8 +325,8 @@ extension NetworkManager {
     ///   - deviceToken: string device token for push notification
     ///   - isDevelopment : default is false / using production
     ///   - completion: @escaping when success register device token to sdk server returning value bool(success or not) and Optional String(error message)
-    func registerDeviceToken(deviceToken: String, isDevelopment: Bool = false, onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
-        clientRouter.request(.registerDeviceToken(token: deviceToken, isDevelopment: isDevelopment)) { (data, response, error) in
+    func registerDeviceToken(deviceToken: String, isDevelopment: Bool = false, bundleId : String = "", deviceId : String = "", onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
+        clientRouter.request(.registerDeviceToken(token: deviceToken, isDevelopment: isDevelopment, bundleId: bundleId, deviceId: deviceId)) { (data, response, error) in
             if error != nil {
                 onError(QError(message: error?.localizedDescription ?? "Please check your network connection."))
             }
@@ -399,7 +409,8 @@ extension NetworkManager {
                         return
                     }
                     let response = ApiResponse.decode(from: responseData)
-                    let user     = UserApiResponse.user(from: response)
+                    // the profile has no token: keep the token / refresh token of the logged in user
+                    let user     = UserApiResponse.userWithoutToken(from: response, current: self.qiscusCore?.getUserData())
                     if self.qiscusCore?.hasSetupUser() == true {
                         onSuccess(user)
                     } else {
@@ -451,7 +462,7 @@ extension NetworkManager {
                         return
                     }
                     let response = ApiResponse.decode(from: responseData)
-                    let user = UserApiResponse.user(from: response)
+                    let user = UserApiResponse.userWithoutToken(from: response, current: self.qiscusCore?.getUserData())
                         onSuccess(user)
 //                    }else {
 //                        onError(QError(message: "Failed to parsing results"))
@@ -755,26 +766,22 @@ extension NetworkManager {
                     onSuccess(localPath)
                 }
             }else {
-                self.downloadService.startDownload(file)
-            }
-        }
-        
-        self.onProgressDownload = { progressUpload in
-            // find progress in active download queue
-            for d in self.downloadService.activeDownloads {
-                if d.key == file.url {
-                    d.value.onProgress = { progress in
+                self.downloadService.startDownload(file) { download in
+                    download.onProgress = { progress in
                         onProgress(progress)
                     }
-                    d.value.onCompleted = { success in
+                    let url = download.file.url
+                    download.onCompleted = { success in
                         if !success { return }
-                        let localPath: URL = (self.qiscusCore?.fileManager.localFilePath(for: d.value.file.url))!
-                        onSuccess(localPath)
+                        guard let localPath = self.qiscusCore?.fileManager.localFilePath(for: url) else { return }
+                        DispatchQueue.main.async {
+                            onSuccess(localPath)
+                        }
                     }
                 }
             }
         }
-  
+        // the callbacks are set by startDownload(configure:) before the task starts
     }
     
     func getUsers(limit : Int?, page: Int?, querySearch: String?, onSuccess: @escaping ([QUser], Meta) -> Void, onError: @escaping (QError) -> Void) {
@@ -880,6 +887,126 @@ extension NetworkManager {
         }
     }
     
+
+    /// sdk-api answers an expired user token with 403 "Unauthorized. Token is expired".
+    static func isTokenExpiredMessage(_ message: String) -> Bool {
+        return message.lowercased().contains("token is expired")
+    }
+    
+    /// Error message of an sdk-api error body (`{"error":{"message":...}}`), empty when there is none.
+    static func errorMessage(from data: Data?) -> String {
+        guard let data = data else { return "" }
+        return JSON(data)["error"]["message"].string ?? ""
+    }
+    
+    /// Refresh the user token with the refresh token (POST refresh_user_token). On success the
+    /// new token, refresh token and expiry are saved for this QiscusCore instance.
+    func refreshUserToken(userId: String, refreshToken: String, onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
+        // a login (same or another user) or a logout while this runs makes the answer stale
+        let generation = self.qiscusCore?.sessionGeneration
+        clientRouter.request(.refreshUserToken(userId: userId, refreshToken: refreshToken)) { (data, response, error) in
+            guard let response = response as? HTTPURLResponse else {
+                onError(QError(message: error?.localizedDescription ?? "Please check your network connection."))
+                return
+            }
+            switch self.handleNetworkResponse(response) {
+            case .success:
+                guard let responseData = data else {
+                    onError(QError(message: NetworkResponse.noData.rawValue))
+                    return
+                }
+                let result = ApiResponse.decode(from: responseData)
+                let token = result["token"].string ?? ""
+                guard !token.isEmpty, let core = self.qiscusCore, var user = core.getUserData() else {
+                    onError(QError(message: NetworkResponse.unableToDecode.rawValue))
+                    return
+                }
+                // a late answer after logout / a new login must not touch that session
+                guard user.id == userId, core.sessionGeneration == generation else {
+                    onError(QError(message: "session changed while refreshing the token"))
+                    return
+                }
+                user.token = token
+                user.refreshToken = result["refresh_token"].string ?? ""
+                user.tokenExpiresAt = result["token_expires_at"].string ?? ""
+                core.config.user = user
+                core.rearmUnauthorized()
+                // the 401 counter is only reset by a successful request (Router), so a server
+                // that keeps refusing the new token still ends in .isUnauthorized
+                onSuccess(true)
+            case .failure(let errorMessage):
+                let message = NetworkManager.errorMessage(from: data)
+                // 4xx: the refresh token is not accepted (invalid, expired, unauthorized): only
+                // a new login helps. 5xx / others are temporary and retried by the next request.
+                // (408 / 429 are temporary too)
+                let code = response.statusCode
+                if (400...499).contains(code), code != 408, code != 429,
+                   let core = self.qiscusCore, core.sessionGeneration == generation {
+                    core.notifyUnauthorized()
+                }
+                onError(QError(message: message.isEmpty ? errorMessage : message))
+            }
+        }
+    }
+    
+    /// get the Phoenix socket token (GET api/v2/mobile/realtime_token) for this QiscusCore
+    /// instance (its app id / user token headers). `onError` also gets the HTTP status (nil
+    /// without a response): 404 means the app is no longer on phoenix / both.
+    func getRealtimeToken(onSuccess: @escaping (String) -> Void, onError: @escaping (QError, Int?) -> Void) {
+        fetchRealtimeToken(route: .realtimeToken, onSuccess: onSuccess, onError: onError)
+    }
+
+    /// get the Phoenix room token (GET api/v2/mobile/realtime_room_token?room_id=<id>)
+    func getRealtimeRoomToken(roomId: String, onSuccess: @escaping (String) -> Void, onError: @escaping (QError) -> Void) {
+        fetchRealtimeToken(route: .realtimeRoomToken(roomId: roomId), onSuccess: onSuccess, onError: { error, _ in
+            onError(error)
+        })
+    }
+
+    /// Never log the response of this call, it carries the token (see QiscusLogger.networkLogger).
+    private func fetchRealtimeToken(route: APIClient, onSuccess: @escaping (String) -> Void, onError: @escaping (QError, Int?) -> Void) {
+        clientRouter.request(route) { (data, response, error) in
+            if let error = error {
+                onError(QError(message: error.localizedDescription), (response as? HTTPURLResponse)?.statusCode)
+                return
+            }
+            guard let response = response as? HTTPURLResponse else {
+                onError(QError(message: "Please check your network connection."), nil)
+                return
+            }
+            switch self.handleNetworkResponse(response) {
+            case .success:
+                guard let responseData = data else {
+                    onError(QError(message: NetworkResponse.noData.rawValue), response.statusCode)
+                    return
+                }
+                if let token = RealtimeTokenParser.parseToken(from: responseData) {
+                    onSuccess(token)
+                } else {
+                    onError(QError(message: RealtimeTokenParser.tokenNotFoundMessage), response.statusCode)
+                }
+            case .failure(let errorMessage):
+                onError(QError(message: errorMessage), response.statusCode)
+            }
+        }
+    }
+    
+    /// Logout the user token on the server (POST logout), used when refresh token is enabled.
+    func logout(userId: String, token: String, onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
+        clientRouter.request(.logout(userId: userId, token: token)) { (data, response, error) in
+            guard let response = response as? HTTPURLResponse else {
+                onError(QError(message: error?.localizedDescription ?? "Please check your network connection."))
+                return
+            }
+            switch self.handleNetworkResponse(response) {
+            case .success:
+                onSuccess(true)
+            case .failure(let errorMessage):
+                self.qiscusCore?.qiscusLogger.errorPrint("logout error \(response.statusCode) \(errorMessage)")
+                onError(QError(message: errorMessage))
+            }
+        }
+    }
 }
 
 
@@ -887,9 +1014,11 @@ extension NetworkManager {
 extension NetworkManager : URLSessionDownloadDelegate {
     public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard let sourceURL = downloadTask.originalRequest?.url else { return }
-        let download = downloadService.activeDownloads[sourceURL]
-        downloadService.activeDownloads[sourceURL] = nil
-        if (self.qiscusCore?.fileManager.move(fromURL: sourceURL, to: location))! {
+        // Atomically fetch-and-remove to avoid racing with didWriteData on
+        // the same URLSession delegate queue and with startDownload from
+        // background queues.
+        let download = downloadService.removeDownload(for: sourceURL)
+        if self.qiscusCore?.fileManager.move(fromURL: sourceURL, to: location) == true {
             download?.file.downloaded = true
             download?.onCompleted(true)
         }
@@ -901,7 +1030,7 @@ extension NetworkManager : URLSessionDownloadDelegate {
                     totalBytesExpectedToWrite: Int64) {
         // 1
         guard let url = downloadTask.originalRequest?.url,
-            let download = downloadService.activeDownloads[url]  else { return }
+            let download = downloadService.download(for: url) else { return }
         // 2
         download.progress = Float(totalBytesWritten) / Float(totalBytesExpectedToWrite)
         download.totalBytes = totalBytesExpectedToWrite

@@ -13,7 +13,7 @@ public class QiscusWorkerManager {
     var isBackground : Bool = false
     func resume() {
         // MARK : Improve realtime state acurate disconnected
-        if self.qiscusCore?.isLogined ?? false {
+        if self.qiscusCore?.hasSetupUser() ?? false {
             if self.qiscusCore?.config.isEnableDisableRealtimeManually == true{
                 if self.qiscusCore?.enableSync == true {
                     self.sync()
@@ -44,6 +44,16 @@ public class QiscusWorkerManager {
         }
     }
     
+    /// Runs the /sync used by the 30s heartbeat right away. Called when Phoenix joins
+    /// the user channel or asks for a resync, so nothing missed while it was down is lost.
+    func resyncNow() {
+        DispatchQueue.global(qos: .background).async {
+            if self.qiscusCore?.hasSetupUser() == true && self.qiscusCore?.enableSync == true {
+                self.synchronize()
+            }
+        }
+    }
+
     func resumeSyncEvent() {
         // MARK : Improve realtime state acurate disconnected
         if self.qiscusCore?.isLogined ?? false {
@@ -118,9 +128,12 @@ public class QiscusWorkerManager {
                     }else{
                         id = latestComment
                     }
+                }else if let latest = latestComment, !latest.isEmpty, (id ?? "").isEmpty {
+                    // no syncId yet: continue from the last comment id
+                    id = latest
                 }
                 
-                self.qiscusCore?.synchronize(lastMessageId: id!, onSuccess: { (comments) in
+                self.qiscusCore?.synchronize(lastMessageId: id ?? "", onSuccess: { (comments) in
                     self.syncEvent()
                     if let c = comments.first {
                         self.qiscusCore?.config.syncId = c.id
@@ -150,6 +163,16 @@ public class QiscusWorkerManager {
         }
     }
     
+    /// After a token refresh: send the pending messages again and run /sync + sync event
+    /// with the new token (fire and forget, the refresh caller does not wait for it).
+    func syncAfterTokenRefresh() {
+        DispatchQueue.global(qos: .background).async {
+            guard self.qiscusCore?.hasSetupUser() == true else { return }
+            self.pending()
+            self.synchronize()
+        }
+    }
+    
     // for condition sync 30s
     private func synchronize(){
         var id = self.qiscusCore?.config.syncId
@@ -161,9 +184,12 @@ public class QiscusWorkerManager {
             }else{
                 id = latestComment
             }
+        }else if let latest = latestComment, !latest.isEmpty, (id ?? "").isEmpty {
+            // no syncId yet: continue from the last comment id
+            id = latest
         }
 
-        self.qiscusCore?.synchronize(lastMessageId: id!, onSuccess: { (comments) in
+        self.qiscusCore?.synchronize(lastMessageId: id ?? "", onSuccess: { (comments) in
             self.syncEvent()
             if let c = comments.first {
                 self.qiscusCore?.config.syncId = c.id
@@ -184,8 +210,17 @@ public class QiscusWorkerManager {
     }
     
     private func sendPendingMessage(){
-        guard let comments = self.qiscusCore?.database.message.find(status: .pending) else { return }
-        comments.reversed().forEach { (c) in
+        guard let core = self.qiscusCore,
+              let pending = core.database.message.find(status: .pending) else { return }
+        // not the ones being sent right now, nor the ones still in their resend backoff
+        let comments = pending.filter { core.sendTracker.isDue($0.uniqueId) }
+        
+        if comments.count >= 1 {
+            self.synchronize()
+        }
+        
+        // send oldest pending message first (DB fetch order is not guaranteed)
+        comments.sorted(by: { $0.unixTimestamp < $1.unixTimestamp }).forEach { (c) in
             // validation comment prevent id
             if c.uniqueId.isEmpty { self.qiscusCore?.database.message.evaluate(); return }
             self.qiscusCore?.shared.sendMessage(message: c, onSuccess: { (response) in

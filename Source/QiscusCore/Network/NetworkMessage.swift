@@ -110,71 +110,71 @@ extension NetworkManager {
     ///   - extras: comment extras (string on json format)
     ///   - uniqueTempId: -
     ///   - completion: @escaping when success post comment, return Optional(CommentModel) and Optional(String error message)
-    func postComment(roomId: String, type: String = "text", message: String, payload: [String:Any]? = nil, extras: [String:Any]? = nil, uniqueTempId: String = "", completion: @escaping(QMessage?, String?) -> Void) {
+    func postComment(roomId: String, type: String = "text", message: String, payload: [String:Any]? = nil, extras: [String:Any]? = nil, uniqueTempId: String = "", completion: @escaping(QMessage?, String?, SendFailureKind?) -> Void) {
         commentRouter.request(.postComment(topicId: roomId, type: type, message: message, payload: payload, extras: extras, uniqueTempId: uniqueTempId)) { (data, response, error) in
-            if error != nil {
-                completion(nil, error?.localizedDescription ?? "Please check your network connection.")
+            guard let response = response as? HTTPURLResponse else {
+                // no answer (offline, timeout): sent again later
+                completion(nil, error?.localizedDescription ?? "Please check your network connection.", .transient)
+                return
             }
-            if let response = response as? HTTPURLResponse {
-                let result = self.handleNetworkResponse(response)
-                switch result {
-                case .success:
-                    guard let responseData = data else {
-                        completion(nil, NetworkResponse.noData.rawValue)
-                        return
-                    }
-                    let response = ApiResponse.decode(from: responseData)
-                    let comment = CommentApiResponse.comment(from: response)
-                    completion(comment, nil)
-                case .failure(let errorMessage):
-                    if data != nil {
-                        do {
-                            let jsondata = try JSONSerialization.jsonObject(with: data!, options: .mutableContainers)
-                            self.qiscusCore?.qiscusLogger.errorPrint("json: \(jsondata)")
-                            
-                            let data = "json: \(jsondata)"
-                            if data.range(of:"comment already exist") != nil {
-                                if let comment = self.qiscusCore?.database.message.find(uniqueId: uniqueTempId){
-                                    let sent = comment
-                                    sent.status  = .sent
-                                    self.qiscusCore?.database.message.save([sent])
-                                    
-                                    self.qiscusCore?.shared.getRoom(withID: roomId, onSuccess: { (roomModel, comment) in
-                                        
-                                    }, onError: { (error) in
-                                        
-                                    })
-                                }
-                                
-                                 completion(nil, "json: \(jsondata)")
-
-                            }else{
-                                switch response.statusCode {
-                                case 400...599:
-                                    if let comment = self.qiscusCore?.database.message.find(uniqueId: uniqueTempId){
-                                        let failed = comment
-                                        failed.status  = .failed
-                                        self.qiscusCore?.database.message.save([failed])
-                                        completion(nil, "json: \(jsondata)")
-                                    }else{
-                                        completion(nil, "failed send message")
-                                    }
-                                   
-                                default:
-                                    completion(nil, "json: \(jsondata)")
-                                    break
-                                }
-                            }
-                        } catch {
-                            self.qiscusCore?.qiscusLogger.errorPrint("Error postComment Code =\(response.statusCode)\(errorMessage)")
-                            completion(nil, NetworkResponse.unableToDecode.rawValue)
-                        }
-                    }else{
-                        self.qiscusCore?.qiscusLogger.errorPrint("Error postComment Code =\(response.statusCode)\(errorMessage)")
-                        completion(nil, NetworkResponse.unableToDecode.rawValue)
-                    }
+            switch self.handleNetworkResponse(response) {
+            case .success:
+                guard let responseData = data else {
+                    // the server may have stored it: sending again is answered "comment already exist"
+                    completion(nil, NetworkResponse.noData.rawValue, .transient)
+                    return
                 }
+                let response = ApiResponse.decode(from: responseData)
+                let comment = CommentApiResponse.comment(from: response)
+                completion(comment, nil, nil)
+            case .failure(let errorMessage):
+                let code = response.statusCode
+                // the status code decides first: a load balancer answers 5xx with an html / empty body
+                var errorText = NetworkResponse.unableToDecode.rawValue
+                if let data = data, let jsondata = try? JSONSerialization.jsonObject(with: data, options: .mutableContainers) {
+                    errorText = "json: \(jsondata)"
+                }
+                self.qiscusCore?.qiscusLogger.errorPrint("Error postComment Code =\(code) \(errorMessage) \(errorText)")
+                let kind: SendFailureKind
+                if errorText.range(of: "comment already exist") != nil {
+                    kind = .alreadySent
+                } else if NetworkManager.isTransientSendFailure(status: code, data: data) {
+                    kind = .transient
+                } else {
+                    kind = .permanent
+                }
+                self.applySendFailure(kind, uniqueTempId: uniqueTempId, roomId: roomId)
+                completion(nil, errorText, kind)
             }
+        }
+    }
+    
+    /// 5xx, 408, 429 and an expired user token (refreshed, then sent again) are retried
+    /// forever like V2; every other 4xx (validation, ...) fails again on resend.
+    static func isTransientSendFailure(status: Int, data: Data?) -> Bool {
+        if status == 408 || status == 429 || (500...599).contains(status) {
+            return true
+        }
+        return status == 403 && NetworkManager.isTokenExpiredMessage(NetworkManager.errorMessage(from: data))
+    }
+    
+    /// Stores the status of a failed send in the local db. A message that an earlier send of it
+    /// already delivered (sent / delivered / read) is never downgraded.
+    private func applySendFailure(_ kind: SendFailureKind, uniqueTempId: String, roomId: String) {
+        guard let comment = self.qiscusCore?.database.message.find(uniqueId: uniqueTempId) else { return }
+        switch kind {
+        case .alreadySent:
+            let sent = comment
+            sent.status  = .sent
+            self.qiscusCore?.database.message.save([sent])
+            self.qiscusCore?.shared.getRoom(withID: roomId, onSuccess: { (roomModel, comment) in
+            }, onError: { (error) in
+            })
+        case .transient, .permanent:
+            guard comment.status.intValue < QMessageStatus.sent.intValue else { return }
+            let updated = comment
+            updated.status = kind == .transient ? .pending : .failed
+            self.qiscusCore?.database.message.save([updated])
         }
     }
     

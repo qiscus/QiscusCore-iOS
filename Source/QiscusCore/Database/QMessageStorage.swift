@@ -71,6 +71,10 @@ class QMessageStorage : QiscusStorage {
                 if comment.status.intValue <= r.status.intValue && comment.status != .deleted {
                     
                     if comment.status == .failed {
+                        if r.status == .failed {
+                            // persist failed too, otherwise the pending worker (reads DB) resends it forever
+                            save(comment)
+                        }
                          onUpdate(comment)
                     }else{
                         // update
@@ -106,6 +110,10 @@ class QMessageStorage : QiscusStorage {
                     if comment.status.intValue <= r.status.intValue && comment.status != .deleted {
                         
                         if comment.status == .failed {
+                            if r.status == .failed {
+                                // persist failed too, otherwise the pending worker (reads DB) resends it forever
+                                save(comment)
+                            }
                              onUpdate(comment)
                         }else{
                             // update
@@ -196,11 +204,13 @@ class QMessageStorage : QiscusStorage {
     
     // update/replace === identical object
     private func updateCommentDataEvent(old: QMessage, new: QMessage) -> Bool{
-        if let index = qiscusCore?.dataDBQMessage.index(where: { $0 === old }) {
-            qiscusCore?.dataDBQMessage[index] = new
-            return true
-        }else {
-            return false
+        DispatchQueue.global(qos: .background).sync {
+            if let index = qiscusCore?.dataDBQMessage.index(where: { $0 === old }) {
+                qiscusCore?.dataDBQMessage[index] = new
+                return true
+            }else {
+                return false
+            }
         }
     }
     
@@ -230,10 +240,16 @@ class QMessageStorage : QiscusStorage {
 // MARK: Comment database
 extension QMessageStorage {
     func find(predicate: NSPredicate) -> [QMessage]? {
-        guard let data = messageStore.find(predicate: predicate) else { return nil }
-        var results = [QMessage]()
-        for r in data {
-            results.append(map(r))
+        // fetch + read the managed objects on the context queue (callers may be on any thread)
+        guard let context = self.qiscusCore?.initDB.persistenStore.context else { return nil }
+        var results : [QMessage]?
+        context.performAndWait {
+            guard let data = messageStore.find(predicate: predicate) else { return }
+            var mapped = [QMessage]()
+            for r in data {
+                mapped.append(map(r))
+            }
+            results = mapped
         }
         return results
     }
@@ -293,17 +309,32 @@ extension QMessageStorage {
     ///   - data: db model, if exist just update falue
     /// - Returns: db object
     private func map(_ core: QMessage, data: Message? = nil) -> Message {
-        var result : Message
-        if let _result = data {
-            result = _result // Update data
-        }else {
-            if let db = messageStore.find(predicate: NSPredicate(format: "id = %@", core.id))?.first {
-                result = db
-            }else{
-                result = messageStore.generate() // prepare create new
+        let context = self.qiscusCore!.initDB.persistenStore.context
+        var result : Message!
+        
+        // Lookup/create and property writes run on this core's context queue
+        context.performAndWait {
+            if let _result = data {
+                result = _result // Update data
+            }else {
+                if let db = messageStore.find(predicate: NSPredicate(format: "id = %@", core.id))?.first {
+                    result = db
+                }else{
+                    result = messageStore.generate() // prepare create new
+                }
             }
-        }
-        QiscusThread.background {
+            
+            // Validate message
+            guard !result.isDeleted, result.managedObjectContext != nil else {
+                self.qiscusCore?.qiscusLogger.errorPrint("Message is invalid, skip mapping commentId = \(core.id)")
+                return
+            }
+            
+            // Refresh if existing
+            if !result.isInserted {
+                context.refresh(result, mergeChanges: true)
+            }
+            
             result.id               = core.id
             result.type             = core.type
             result.userAvatarUrl    = core.userAvatarUrl?.absoluteString
@@ -328,6 +359,9 @@ extension QMessageStorage {
             if let userExtras = core.userExtras {
                 result.userExtras   = userExtras.dict2json()
             }
+            
+            // Process pending changes
+            context.processPendingChanges()
         }
         return result
     }

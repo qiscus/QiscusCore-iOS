@@ -201,6 +201,10 @@ public class QChatRoomDB {
         
     }
     
+    public func findChatRooms(limit : Int = 10, offset: Int = 0) -> [QChatRoom]? {
+        return room.find(limit : limit, offset : offset)
+    }
+    
 }
 
 public class QMessageDB {
@@ -326,6 +330,10 @@ public class QMessageDB {
         for c in myCommentBefore {
             // update comment
             if c.status.intValue < comment.status.intValue {
+                // pending/failed were never delivered, keep their status
+                if c.status == .pending || c.status == .failed {
+                    continue
+                }
                 c.status = .read
                 self.qiscusCore?.database.message.save([c])
             }
@@ -394,10 +402,14 @@ public class QMessageDB {
     }
     
     public func find(status: QMessageStatus) -> [QMessage]? {
-        if let comment = comment.find(status: status) {
-            return comment
-        }else {
-            return comment.find(predicate: NSPredicate(format: "status == %@", status.rawValue))
+        // Always read from DB on this core's context queue; the in-memory
+        // cache is mutated from other threads and crashed when filtered here.
+        guard let context = self.qiscusCore?.initDB.persistenStore.context else { return nil }
+        let storage = comment
+        var result: [QMessage]?
+        context.performAndWait {
+            result = storage.find(predicate: NSPredicate(format: "status == %@", status.rawValue))
         }
+        return result
     }
 }

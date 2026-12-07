@@ -44,10 +44,16 @@ class PresistentStore {
                 
                  container.loadPersistentStores(completionHandler: { (storeDescription, error) in
                      container.viewContext.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
+                     
+                     // Merge saves of this container's other contexts (background batch work)
+                     // into the viewContext. Only this container: several cores live in one process.
+                     container.viewContext.automaticallyMergesChangesFromParent = true
+                     
                      if let error = error as NSError? {
                          print("Unresolved error \(error.localizedDescription), \(error.userInfo)")
                      }
                  })
+                 
                  
                  self.qiscusCore!._persistentContainer = container
                 return self.qiscusCore!._persistentContainer!
@@ -121,42 +127,267 @@ class PresistentStore {
 //    }
 //
     // MARK: Core Data Saving support
-    func saveContext () {
-        // persistentContainer.performBackgroundTask { (_context) in
-            context.perform {
-                do {
-                    if self.context.hasChanges {
-                        try self.context.save()
-                    }else {
-                        // QiscusLogger.debugPrint("no changes db")
-                    }
-                } catch {
-                    let saveError = error as NSError
-                    print("Unable to Save Changes of Managed Object Context")
-                    print("\(saveError), \(saveError.localizedDescription)")
+    func saveContext() {
+        let context = self.context
+        let logger = qiscusCore?.qiscusLogger
+        context.perform {
+            guard context.hasChanges else {
+                return
+            }
+            
+            do {
+                // 1. Process pending changes first
+                context.processPendingChanges()
+                
+                // 2. Validate all objects before save
+                try PresistentStore.validateAllObjects(in: context, logger: logger)
+                
+                // 3. Clean up relationships
+                PresistentStore.cleanupRelationships(in: context, logger: logger)
+                
+                // 4. Process again after cleanup
+                context.processPendingChanges()
+                
+                // 5. Save
+                try context.save()
+                
+            } catch let validationError as NSError where validationError.domain == NSCocoaErrorDomain {
+                PresistentStore.handleValidationError(validationError, in: context, logger: logger)
+            } catch let error as NSError {
+                PresistentStore.handleSaveError(error, in: context, logger: logger)
+            }
+        }
+    }
+    
+    /// Validate inserted/updated objects. Must run on the context queue.
+    private static func validateAllObjects(in context: NSManagedObjectContext, logger: QiscusLogger?) throws {
+        let allObjects = context.insertedObjects
+            .union(context.updatedObjects)
+            .union(context.deletedObjects)
+        
+        var validationErrors: [Error] = []
+        
+        for object in allObjects {
+            guard !object.isFault, !object.isDeleted else { continue }
+            
+            do {
+                try object.validateForUpdate()
+            } catch let error as NSError {
+                logger?.errorPrint("Validation failed for \(object.entity.name ?? "unknown"): \(error)")
+                validationErrors.append(error)
+                
+                if error.code == NSValidationMissingMandatoryPropertyError,
+                   let key = error.userInfo[NSValidationKeyErrorKey] as? String {
+                    logger?.errorPrint("  Missing required property: \(key)")
                 }
             }
-        // }
+        }
+        
+        // all of them, so the recovery drops every invalid object in one round
+        if validationErrors.count == 1, let only = validationErrors.first {
+            throw only
+        } else if !validationErrors.isEmpty {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSValidationMultipleErrorsError,
+                          userInfo: [NSDetailedErrorsKey: validationErrors])
+        }
+    }
+    
+    /// Drop deleted/detached objects from relationships. Must run on the context queue.
+    private static func cleanupRelationships(in context: NSManagedObjectContext, logger: QiscusLogger?) {
+        let allObjects = context.insertedObjects.union(context.updatedObjects)
+        
+        for object in allObjects {
+            guard !object.isFault, !object.isDeleted else { continue }
+            
+            let entity = object.entity
+            
+            // to-many relationships
+            for (name, relationship) in entity.relationshipsByName where relationship.isToMany {
+                guard let relatedSet = object.value(forKey: name) as? NSSet else {
+                    continue
+                }
+                
+                let validObjects = relatedSet.filter { obj in
+                    guard let managedObj = obj as? NSManagedObject else { return false }
+                    return !managedObj.isDeleted && managedObj.managedObjectContext != nil
+                }
+                
+                if validObjects.count != relatedSet.count {
+                    logger?.debugPrint("Cleaned relationship '\(name)' in \(entity.name ?? "unknown")")
+                    object.setValue(NSSet(array: Array(validObjects)), forKey: name)
+                }
+            }
+            
+            // to-one relationships
+            for (name, relationship) in entity.relationshipsByName where !relationship.isToMany {
+                guard let relatedObject = object.value(forKey: name) as? NSManagedObject else { continue }
+                
+                if relatedObject.isDeleted || relatedObject.managedObjectContext == nil {
+                    logger?.debugPrint("Removed invalid relationship '\(name)' in \(entity.name ?? "unknown")")
+                    object.setValue(nil, forKey: name)
+                }
+            }
+        }
+    }
+    
+    private static func handleValidationError(_ error: NSError, in context: NSManagedObjectContext, logger: QiscusLogger?) {
+        logger?.errorPrint("Validation error: \(error)")
+        logger?.errorPrint("Error code: \(error.code)")
+        
+        if let object = error.userInfo[NSValidationObjectErrorKey] as? NSManagedObject {
+            logger?.errorPrint("Failed object: \(object.entity.name ?? "unknown")")
+        }
+        if let key = error.userInfo[NSValidationKeyErrorKey] as? String {
+            logger?.errorPrint("Failed property: \(key)")
+        }
+        if let value = error.userInfo[NSValidationValueErrorKey] {
+            logger?.errorPrint("Failed value: \(value)")
+        }
+        
+        recoverFromSaveError(error, in: context, logger: logger)
+    }
+    
+    /// Only the objects that failed are refreshed (their unsaved changes dropped) and the save
+    /// is tried once more, so one bad object does not throw away every other pending change
+    /// of the shared viewContext. Falls back to a rollback when they cannot be identified.
+    private static func recoverFromSaveError(_ error: NSError, in context: NSManagedObjectContext, logger: QiscusLogger?) {
+        var current = error
+        // bounded: every round drops the objects the last error named, then saves again
+        for _ in 0..<5 {
+            let failed = failedObjects(in: current)
+            if failed.isEmpty { break }
+            failed.forEach { object in
+                if object.isInserted {
+                    // refresh does not drop a new object: delete it instead
+                    context.delete(object)
+                } else {
+                    context.refresh(object, mergeChanges: false)
+                }
+            }
+            do {
+                try context.save()
+                return
+            } catch let next as NSError {
+                logger?.errorPrint("Save retry failed: \(next)")
+                current = next
+            }
+        }
+        context.rollback()
+        context.refreshAllObjects()
+    }
+    
+    /// Objects named by a Core Data save / validation error (also inside NSDetailedErrorsKey).
+    private static func failedObjects(in error: NSError) -> [NSManagedObject] {
+        var failed = [NSManagedObject]()
+        if let object = error.userInfo[NSValidationObjectErrorKey] as? NSManagedObject {
+            failed.append(object)
+        }
+        if let detailedErrors = error.userInfo[NSDetailedErrorsKey] as? [NSError] {
+            for detail in detailedErrors {
+                if let object = detail.userInfo[NSValidationObjectErrorKey] as? NSManagedObject {
+                    failed.append(object)
+                }
+            }
+        }
+        return failed
+    }
+    
+    private static func handleSaveError(_ error: NSError, in context: NSManagedObjectContext, logger: QiscusLogger?) {
+        logger?.errorPrint("Save error: \(error)")
+        logger?.errorPrint("Error domain: \(error.domain)")
+        logger?.errorPrint("Error code: \(error.code)")
+        logger?.errorPrint("Error description: \(error.localizedDescription)")
+        
+        if let detailedErrors = error.userInfo[NSDetailedErrorsKey] as? [NSError] {
+            for (index, detailError) in detailedErrors.enumerated() {
+                logger?.errorPrint("Detailed error \(index): \(detailError)")
+                if detailError.code == NSValidationMultipleErrorsError {
+                    logger?.errorPrint("  Multiple validation errors")
+                } else if detailError.code == NSManagedObjectConstraintMergeError {
+                    logger?.errorPrint("  Constraint merge conflict")
+                }
+            }
+        }
+        
+        recoverFromSaveError(error, in: context, logger: logger)
+    }
+    
+    /// Deletes the Room / Participant / Message rows of this core's store before it returns
+    /// (batch delete merged into the viewContext). Messages not sent yet (sending, pending,
+    /// failed) are kept: they are the outbox. Used by the periodic local db clear at setup,
+    /// which runs right before loadData() fills the caches from the db.
+    /// Returns false when a delete failed.
+    @discardableResult
+    func clearAllAndWait() -> Bool {
+        guard #available(iOS 10.0, *) else { return false }
+        let context = persistentContainer.viewContext
+        let logger = qiscusCore?.qiscusLogger
+        let outbox = [QMessageStatus.sending, .pending, .failed].map { $0.rawValue }
+        var succeeded = true
+        context.performAndWait {
+            for entity in ["Message", "Participant", "Room"] {
+                let fetch = NSFetchRequest<NSFetchRequestResult>(entityName: entity)
+                if entity == "Message" {
+                    fetch.predicate = NSPredicate(format: "NOT (status IN %@)", outbox)
+                }
+                let request = NSBatchDeleteRequest(fetchRequest: fetch)
+                request.resultType = .resultTypeObjectIDs
+                do {
+                    let result = try context.execute(request) as? NSBatchDeleteResult
+                    if let objectIDs = result?.result as? [NSManagedObjectID] {
+                        NSManagedObjectContext.mergeChanges(fromRemoteContextSave: [NSDeletedObjectsKey: objectIDs],
+                                                            into: [context])
+                    }
+                } catch {
+                    succeeded = false
+                    logger?.errorPrint("Failed to clear \(entity): \(error.localizedDescription)")
+                }
+            }
+        }
+        return succeeded
     }
     
     func clear() {
-        do {
-            if #available(iOS 10.0, *) {
-                try persistentContainer.persistentStoreCoordinator.managedObjectModel.entities.forEach({ (entity) in
-                    if let name = entity.name {
-                        let fetch = NSFetchRequest<NSFetchRequestResult>(entityName: name)
-                        let request = NSBatchDeleteRequest(fetchRequest: fetch)
-                        try context.execute(request)
-                    }
-                })
-            } else {
-                // Fallback on earlier versions
+        guard #available(iOS 10.0, *) else { return }
+        let container = persistentContainer
+        let logger = qiscusCore?.qiscusLogger
+        let backgroundContext = container.newBackgroundContext()
+        backgroundContext.perform {
+            do {
+                // 1. Fetch and delete all Room
+                let roomFetch: NSFetchRequest<Room> = Room.fetchRequest()
+                let rooms = try backgroundContext.fetch(roomFetch)
+                for room in rooms {
+                    backgroundContext.delete(room)
+                }
+                
+                // 2. Fetch and delete all Participant
+                let participantFetch: NSFetchRequest<Participant> = Participant.fetchRequest()
+                let participants = try backgroundContext.fetch(participantFetch)
+                for participant in participants {
+                    backgroundContext.delete(participant)
+                }
+                
+                // 3. Fetch and delete remaining Message
+                let messageFetch: NSFetchRequest<Message> = Message.fetchRequest()
+                let messages = try backgroundContext.fetch(messageFetch)
+                for message in messages {
+                    backgroundContext.delete(message)
+                }
+                
+                // 4. Save
+                try backgroundContext.save()
+                
+                // 5. Refresh view context
+                DispatchQueue.main.async {
+                    container.viewContext.refreshAllObjects()
+                    logger?.debugPrint("All data cleared successfully")
+                }
+                
+            } catch {
+                logger?.errorPrint("Failed to clear data: \(error)")
+                backgroundContext.rollback()
             }
-            try context.save()
-        } catch {
-            let saveError = error as NSError
-            print("Unable to clear DB")
-            print("\(saveError), \(saveError.localizedDescription)")
         }
     }
 }

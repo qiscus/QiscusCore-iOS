@@ -23,7 +23,7 @@ internal enum APIClient {
     case sync(lastReceivedCommentId: String)
     case syncEvent(startEventId : String)
     case search(keyword: String, roomId: String?, lastCommentId: Int?)
-    case registerDeviceToken(token: String, isDevelopment: Bool) //
+    case registerDeviceToken(token: String, isDevelopment: Bool, bundleId: String, deviceId: String) //
     case removeDeviceToken(token: String, isDevelopment: Bool) //
     case loginRegister(user: String, password: String , username: String?, avatarUrl: String?, extras: [String:Any]?) //
     case loginRegisterJWT(identityToken: String) //
@@ -34,7 +34,11 @@ internal enum APIClient {
     case upload
     case eventReport(moduleName: String, event: String, message: String)
     case appConfig
+    case refreshUserToken(userId : String, refreshToken: String)
+    case logout(userId : String, token : String)
     case myMQTT //
+    case realtimeToken
+    case realtimeRoomToken(roomId: String)
 }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       
 extension APIClient : EndPoint {
@@ -47,7 +51,7 @@ extension APIClient : EndPoint {
             return "/sync_event"
         case .search( _, _, _):
             return "/search_messages"
-        case .registerDeviceToken( _, _):
+        case .registerDeviceToken( _, _, _, _):
             return "/set_user_device_token"
         case .removeDeviceToken( _, _):
             return "/remove_user_device_token"
@@ -69,17 +73,25 @@ extension APIClient : EndPoint {
             return "/event_report"
         case .appConfig:
             return "/config"
+        case .refreshUserToken( _, _):
+            return "/refresh_user_token"
+        case .logout( _, _):
+            return "/logout"
         case .myMQTT:
             //dummy base url need to update
             return "/mqtt_config"
+        case .realtimeToken:
+            return RealtimeAPI.tokenPath
+        case .realtimeRoomToken( _):
+            return RealtimeAPI.roomTokenPath
         }
     }
     
     var httpMethod: HTTPMethod {
         switch self {
-        case .sync, .syncEvent, .unread, .myProfile, .appConfig, .myMQTT:
+        case .sync, .syncEvent, .unread, .myProfile, .appConfig, .myMQTT, .realtimeToken, .realtimeRoomToken:
             return .get
-        case .search, .registerDeviceToken, .removeDeviceToken, .loginRegister, .loginRegisterJWT, .upload, .nonce, .eventReport:
+        case .search, .registerDeviceToken, .removeDeviceToken, .loginRegister, .loginRegisterJWT, .upload, .nonce, .eventReport, .refreshUserToken, .logout:
             return .post
         case .updateMyProfile :
             return .patch
@@ -112,11 +124,13 @@ extension APIClient : EndPoint {
             }
             
             return .requestParameters(bodyParameters: param, bodyEncoding: .jsonEncoding, urlParameters: nil)
-        case .registerDeviceToken(let token, let isDevelopment):
+        case .registerDeviceToken(let token, let isDevelopment, let bundleId, let deviceId):
             let param = [
                 "device_token"                : token,
                 "device_platform"             : "ios",
-                "is_development"              : isDevelopment
+                "is_development"              : isDevelopment,
+                "bundle_id"                   : bundleId,
+                "device_id"                   : deviceId
                 ] as [String : Any]
             return .requestParameters(bodyParameters: param, bodyEncoding: .jsonEncoding, urlParameters: nil)
         case .removeDeviceToken(let token, let isDevelopment):
@@ -184,8 +198,27 @@ extension APIClient : EndPoint {
         case .appConfig :
             return .requestParameters(bodyParameters: nil, bodyEncoding: .jsonUrlEncoding, urlParameters: nil)
             
+        case .refreshUserToken(let userId, let refreshToken):
+            let param = [
+                "user_id"               : userId,
+                "refresh_token"         : refreshToken
+                ] as [String : Any]
+            return .requestParameters(bodyParameters: param, bodyEncoding: .jsonEncoding, urlParameters: nil)
+        case .logout(let userId, let token):
+            let param = [
+                "user_id"               : userId,
+                "token"                 : token
+                ] as [String : Any]
+            return .requestParameters(bodyParameters: param, bodyEncoding: .jsonEncoding, urlParameters: nil)
         case .myMQTT :
                return .requestParameters(bodyParameters: nil, bodyEncoding: .jsonUrlEncoding, urlParameters: nil)
+        case .realtimeToken :
+            return .requestParameters(bodyParameters: nil, bodyEncoding: .jsonUrlEncoding, urlParameters: nil)
+        case .realtimeRoomToken(let roomId) :
+            let param = [
+                RealtimeAPI.roomIdQueryKey    : roomId
+                ] as [String : Any]
+            return .requestParameters(bodyParameters: nil, bodyEncoding: .jsonUrlEncoding, urlParameters: param)
         }
     }
 }

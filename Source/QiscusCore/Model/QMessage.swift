@@ -101,6 +101,12 @@ open class QMessage {
             if let _payload = self.payload {
                 self.payload?.removeAll()
                 self.payload = getPayload(fromPayload: _payload)
+                
+                if payload == nil {
+                    // custom payload without "content": keep the raw payload
+                    self.payload?.removeAll()
+                    self.payload = getPayloadCustom(fromPayload: _payload)
+                }
             }
         }
         
@@ -191,6 +197,10 @@ extension QMessage {
         }else {
             return nil
         }
+    }
+    
+    private func getPayloadCustom(fromPayload data: [String:Any]) -> [String:Any]? {
+        return data.isEmpty ? nil : data
     }
     
     func getDate() -> Date {

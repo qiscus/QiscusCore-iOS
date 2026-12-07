@@ -35,28 +35,69 @@ import Foundation
 // Downloads song snippets, and stores in local file.
 // Allows cancel, pause, resume download.
 class DownloadService {
-    
+
     // SearchViewController creates downloadsSession
     var downloadsSession: URLSession!
-    var activeDownloads: [URL: Download] = [:]
-    
-    // MARK: - Download methods called by TrackCell delegate methods
-    
-    func startDownload(_ file: FileModel) {
-        // 1
-        let download = Download(file: file)
-        // 2
-        download.task = downloadsSession.downloadTask(with: file.url)
-        // 3
-        download.task!.resume()
-        // 4
-        download.isDownloading = true
-        // 5
-        activeDownloads[download.file.url] = download
+
+    // Backing storage for active downloads. All access MUST go through
+    // the helper methods below (download(for:), setDownload(_:for:),
+    // removeDownload(for:), activeDownloadsSnapshot) which serialize via
+    // `activeDownloadsLock`.
+    //
+    // This dictionary is touched from at least three different threads:
+    //   - com.apple.NSURLSession-delegate (didWriteData, didFinishDownloadingTo)
+    //   - DispatchQueue.global(qos: .background) (NetworkManager.download → startDownload)
+    //   - DispatchQueue.main (callers reading a snapshot)
+    // Unsynchronized mutation corrupts the Swift Dictionary storage and
+    // crashes inside `_swift_release_dealloc` when a Download reference
+    // is released with a broken refcount.
+    private var activeDownloads: [URL: Download] = [:]
+    private let activeDownloadsLock = NSLock()
+
+    func download(for url: URL) -> Download? {
+        activeDownloadsLock.lock()
+        defer { activeDownloadsLock.unlock() }
+        return activeDownloads[url]
     }
-    
+
+    func setDownload(_ download: Download?, for url: URL) {
+        activeDownloadsLock.lock()
+        defer { activeDownloadsLock.unlock() }
+        activeDownloads[url] = download
+    }
+
+    @discardableResult
+    func removeDownload(for url: URL) -> Download? {
+        activeDownloadsLock.lock()
+        defer { activeDownloadsLock.unlock() }
+        let d = activeDownloads[url]
+        activeDownloads[url] = nil
+        return d
+    }
+
+    /// Returns a snapshot copy of the active downloads so callers can
+    /// iterate without holding the lock or racing with mutations.
+    func activeDownloadsSnapshot() -> [URL: Download] {
+        activeDownloadsLock.lock()
+        defer { activeDownloadsLock.unlock() }
+        return activeDownloads
+    }
+
+    // MARK: - Download methods called by TrackCell delegate methods
+
+    /// `configure` sets the callbacks before the task starts, so a small file that finishes
+    /// right away still reaches them.
+    func startDownload(_ file: FileModel, configure: ((Download) -> Void)? = nil) {
+        let download = Download(file: file)
+        configure?(download)
+        download.task = downloadsSession.downloadTask(with: file.url)
+        download.isDownloading = true
+        setDownload(download, for: download.file.url)
+        download.task!.resume()
+    }
+
     func pauseDownload(_ file: FileModel) {
-        guard let download = activeDownloads[file.url] else { return }
+        guard let download = self.download(for: file.url) else { return }
         if download.isDownloading {
             download.task?.cancel(byProducingResumeData: { data in
                 download.resumeData = data
@@ -64,16 +105,16 @@ class DownloadService {
             download.isDownloading = false
         }
     }
-    
+
     func cancelDownload(_ file: FileModel) {
-        if let download = activeDownloads[file.url] {
+        if let download = self.download(for: file.url) {
             download.task?.cancel()
-            activeDownloads[file.url] = nil
+            removeDownload(for: file.url)
         }
     }
-    
+
     func resumeDownload(_ file: FileModel) {
-        guard let download = activeDownloads[file.url] else { return }
+        guard let download = self.download(for: file.url) else { return }
         if let resumeData = download.resumeData {
             download.task = downloadsSession.downloadTask(withResumeData: resumeData)
         } else {
@@ -82,5 +123,5 @@ class DownloadService {
         download.task!.resume()
         download.isDownloading = true
     }
-    
+
 }

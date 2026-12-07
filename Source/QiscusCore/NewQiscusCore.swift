@@ -18,9 +18,9 @@ public class NewQiscusCore: NSObject {
     ///   - deviceToken: device token
     ///   - completion: The code to be executed once the request has finished
     @available(*, deprecated, message: "will soon become unavailable.")
-    public func register(deviceToken : String, isDevelopment:Bool = false, onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
+    public func register(deviceToken : String, isDevelopment:Bool = false, bundleId : String = "", onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
         if self.qiscusCore?.isLogined ?? false{
-            self.qiscusCore?.network.registerDeviceToken(deviceToken: deviceToken, isDevelopment: isDevelopment, onSuccess: { (success) in
+            self.qiscusCore?.network.registerDeviceToken(deviceToken: deviceToken, isDevelopment: isDevelopment, bundleId: bundleId, onSuccess: { (success) in
                 self.qiscusCore?.config.deviceToken = deviceToken
                 onSuccess(success)
             }) { (error) in
@@ -37,9 +37,11 @@ public class NewQiscusCore: NSObject {
     ///   - token: device token
     ///   - isDevelopment : default is false / using production
     ///   - completion: The code to be executed once the request has finished
-    public func registerDeviceToken(token : String, isDevelopment:Bool = false, onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
+    public func registerDeviceToken(token : String, isDevelopment:Bool = false, bundleId : String = "", onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
         if self.qiscusCore?.isLogined ?? false {
-            self.qiscusCore?.network.registerDeviceToken(deviceToken: token, isDevelopment: isDevelopment, onSuccess: { (success) in
+            let bundleID = bundleId.isEmpty ? (Bundle.main.bundleIdentifier ?? "") : bundleId
+            let deviceId = QKeychainAccess.getUUID(bundleId: bundleID) ?? ""
+            self.qiscusCore?.network.registerDeviceToken(deviceToken: token, isDevelopment: isDevelopment, bundleId: bundleID, deviceId: deviceId, onSuccess: { (success) in
                 onSuccess(success)
             }) { (error) in
                 onError(error)
@@ -491,4 +493,35 @@ public class NewQiscusCore: NSObject {
     }
 
     
+
+    // MARK: Refresh token (apps with enable_refresh_token)
+    
+    /// Refresh the user token with the refresh token of the logged in user. On success the new
+    /// token is saved, the token keyed realtime topics are moved to it, and the pending messages
+    /// and /sync run again in the background.
+    public func refreshToken(onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void ){
+        guard let core = self.qiscusCore, let user = core.getUserData(),
+              !user.id.isEmpty, !user.refreshToken.isEmpty else {
+            // logged in without a refresh token (e.g. logged in before refresh token was
+            // enabled): the token cannot be refreshed, only a new login helps
+            if let core = self.qiscusCore, core.enableRefreshToken, core.hasSetupUser() {
+                core.notifyUnauthorized()
+            }
+            onError(QError(message: "Please force logout and setUser first"))
+            return
+        }
+        let oldToken = user.token
+        core.network.refreshUserToken(userId: user.id, refreshToken: user.refreshToken, onSuccess: { success in
+            core.userTokenReplaced(oldToken: oldToken)
+            core.worker.syncAfterTokenRefresh()
+            onSuccess(success)
+        }, onError: { error in
+            onError(error)
+        })
+    }
+    
+    /// Used by the request layer when auto refresh token is on (same as refreshToken).
+    public func autoRefreshToken(onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void ){
+        self.refreshToken(onSuccess: onSuccess, onError: onError)
+    }
 }

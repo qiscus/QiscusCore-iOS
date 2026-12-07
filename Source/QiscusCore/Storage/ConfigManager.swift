@@ -200,6 +200,8 @@ public class ConfigManager : NSObject {
         defaults.set(data.lastMessageId, forKey: filename("lastMessageId"))
         defaults.set(data.avatarUrl, forKey: filename("avatarUrl"))
         defaults.set(data.extras, forKey: filename("extras"))
+        defaults.set(data.refreshToken, forKey: filename("refreshToken"))
+        defaults.set(data.tokenExpiresAt, forKey: filename("tokenExpiresAt"))
     }
     
     private func loadUser() -> QAccount? {
@@ -215,6 +217,8 @@ public class ConfigManager : NSObject {
             user.avatarUrl          = storage.url(forKey: filename("avatarUrl")) ?? URL(string: "http://")!
             user.lastSyncEventId    = storage.string(forKey: filename("lastSyncEventId")) ?? ""
             user.lastMessageId      = storage.string(forKey: filename("lastMessageId")) ?? ""
+            user.refreshToken       = storage.string(forKey: filename("refreshToken")) ?? ""
+            user.tokenExpiresAt     = storage.string(forKey: filename("tokenExpiresAt")) ?? ""
             self.userCache          = user
             return user
         }else {
@@ -256,6 +260,37 @@ public class ConfigManager : NSObject {
         // save in file
         let defaults = UserDefaults.standard
         return defaults.string(forKey: filename("deviceToken")) ?? nil
+    }
+    
+    /// Last realtime_transport / realtime_url of /config for this app id. Kept on logout (they
+    /// belong to the app, not the user) and used until /config answers (see QiscusCore).
+    var storedRealtimeTransport : String? {
+        get { return UserDefaults.standard.string(forKey: filename("realtimeTransport")) }
+        set { UserDefaults.standard.set(newValue, forKey: filename("realtimeTransport")) }
+    }
+    var storedRealtimeURL : String? {
+        get { return UserDefaults.standard.string(forKey: filename("realtimeURL")) }
+        set { UserDefaults.standard.set(newValue, forKey: filename("realtimeURL")) }
+    }
+    
+    var lastClearDB : String?{
+        get{
+           return getLastClearDB()
+        }
+        set{
+            guard let value = newValue else { return }
+            setLastClearDB(value)
+        }
+    }
+    
+    private func setLastClearDB(_ value: String) {
+        let defaults = UserDefaults.standard
+        defaults.set(value, forKey: filename("lastClearDB"))
+    }
+    
+    private func getLastClearDB() -> String? {
+        let defaults = UserDefaults.standard
+        return defaults.string(forKey: filename("lastClearDB")) ?? nil
     }
     
     private func setSyncEventId(_ id: String) {
@@ -331,6 +366,9 @@ public class ConfigManager : NSObject {
         storage.removeObject(forKey: filename("lastMessageId"))
         storage.removeObject(forKey: filename("firstTime"))
         storage.removeObject(forKey: filename("enableDisableRealtimeManuallly"))
+        storage.removeObject(forKey: filename("lastClearDB"))
+        storage.removeObject(forKey: filename("refreshToken"))
+        storage.removeObject(forKey: filename("tokenExpiresAt"))
 
         self.userCache = nil
     }

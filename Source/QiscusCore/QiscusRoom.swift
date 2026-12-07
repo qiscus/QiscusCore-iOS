@@ -254,15 +254,19 @@ extension NewQiscusCore {
             if self.qiscusCore?.isLogined ?? false {
                 self.qiscusCore?.network.getRoomInfo(roomIds: ids, roomUniqueIds: nil, showParticipant: showParticipant, showRemoved: showRemoved){ (rooms, error) in
                     if let data = rooms {
-                        // save room
-                        self.qiscusCore?.database.room.save(data)
-                        onSuccess(data)
+                        // save room inside this core's context queue, then notify on main
+                        self.qiscusCore?.initDB.persistenStore.context.perform {
+                            self.qiscusCore?.database.room.save(data)
+                            DispatchQueue.main.async {
+                                onSuccess(data)
+                            }
+                        }
                     }else {
                         onError(error ?? QError(message: "Unexpected error"))
                     }
                 }
             }else{
-                onError(QError(message: "please login Qiscus first before register deviceToken"))
+                onError(QError(message: "please login Qiscus first before getChatRooms"))
             }
         }else{
             onError(QError(message: "please setupAPPID first before call api"))
@@ -282,15 +286,19 @@ extension NewQiscusCore {
             if self.qiscusCore?.isLogined ?? false{
                 self.qiscusCore?.network.getRoomInfo(roomIds: roomIds, roomUniqueIds: nil, showParticipant: showParticipant, showRemoved: showRemoved){ (rooms, error) in
                     if let data = rooms {
-                        // save room
-                        self.qiscusCore?.database.room.save(data)
-                        onSuccess(data)
+                        // save room inside this core's context queue, then notify on main
+                        self.qiscusCore?.initDB.persistenStore.context.perform {
+                            self.qiscusCore?.database.room.save(data)
+                            DispatchQueue.main.async {
+                                onSuccess(data)
+                            }
+                        }
                     }else {
                         onError(error ?? QError(message: "Unexpected error"))
                     }
                 }
             }else{
-                onError(QError(message: "please login Qiscus first before register deviceToken"))
+                onError(QError(message: "please login Qiscus first before getChatRooms"))
             }
         }else{
             onError(QError(message: "please setupAPPID first before call api"))
@@ -311,15 +319,19 @@ extension NewQiscusCore {
             if self.qiscusCore?.isLogined ?? false {
                 self.qiscusCore?.network.getRoomInfo(roomIds: nil, roomUniqueIds: ids, showParticipant: showParticipant, showRemoved: showRemoved){ (rooms, error) in
                     if let data = rooms {
-                        // save room
-                        self.qiscusCore?.database.room.save(data)
-                        onSuccess(data)
+                        // save room inside this core's context queue, then notify on main
+                        self.qiscusCore?.initDB.persistenStore.context.perform {
+                            self.qiscusCore?.database.room.save(data)
+                            DispatchQueue.main.async {
+                                onSuccess(data)
+                            }
+                        }
                     }else {
                         onError(error ?? QError(message: "Unexpected error"))
                     }
                 }
             }else{
-                onError(QError(message: "please login Qiscus first before register deviceToken"))
+                onError(QError(message: "please login Qiscus first before getChatRooms"))
             }
         }else{
             onError(QError(message: "please setupAPPID first before call api"))
@@ -338,15 +350,19 @@ extension NewQiscusCore {
             if self.qiscusCore?.isLogined ?? false {
                 self.qiscusCore?.network.getRoomInfo(roomIds: nil, roomUniqueIds: uniqueIds, showParticipant: showParticipant, showRemoved: showRemoved){ (rooms, error) in
                     if let data = rooms {
-                        // save room
-                        self.qiscusCore?.database.room.save(data)
-                        onSuccess(data)
+                        // save room inside this core's context queue, then notify on main
+                        self.qiscusCore?.initDB.persistenStore.context.perform {
+                            self.qiscusCore?.database.room.save(data)
+                            DispatchQueue.main.async {
+                                onSuccess(data)
+                            }
+                        }
                     }else {
                         onError(error ?? QError(message: "Unexpected error"))
                     }
                 }
             }else{
-                onError(QError(message: "please login Qiscus first before register deviceToken"))
+                onError(QError(message: "please login Qiscus first before getChatRooms"))
             }
         }else{
             onError(QError(message: "please setupAPPID first before call api"))
@@ -357,7 +373,7 @@ extension NewQiscusCore {
     ///
     /// - Parameter completion: First Completion will return data from local if exis, then return from server with meta data(totalpage,current). Response new Qiscus Room Object and error if exist.
     @available(*, deprecated, message: "will soon become unavailable.")
-    public func getAllRoom(limit: Int? = 20, page: Int? = 1, showRemoved: Bool = false, showEmpty: Bool = false,onSuccess: @escaping ([QChatRoom],Meta?) -> Void, onError: @escaping (QError) -> Void) {
+    public func getAllRoom(limit: Int? = 20, page: Int? = 1, showRemoved: Bool = false, showEmpty: Bool = false, publishEvent: Bool = true,onSuccess: @escaping ([QChatRoom],Meta?) -> Void, onError: @escaping (QError) -> Void) {
         // api get room lists
       
         self.qiscusCore?.network.getRoomList(limit: limit, page: page, showRemoved: showRemoved, showEmpty: showEmpty) { (data, meta, error) in
@@ -367,11 +383,11 @@ extension NewQiscusCore {
                     self.qiscusCore?.database.room.save(rooms)
                     rooms.forEach({ (_room) in
                         if let _comment = _room.lastComment {
-                            if _comment.id.contains("0"){
+                            if _comment.id == "0"{
                                 //ignored
                             }else{
                                 // save last comment
-                                self.qiscusCore?.database.message.save([_comment])
+                                self.qiscusCore?.database.message.save([_comment], publishEvent: publishEvent)
                             }
                         }
                     })
@@ -394,7 +410,7 @@ extension NewQiscusCore {
     ///   - page: page
     ///   - limit: limit room per page
     ///   - completion: @escaping when success get room list returning Optional([RoomModel]), Optional(Meta) contain page, total_room per page, Optional(String error message)
-    public func getAllChatRooms(showParticipant:Bool = true,showRemoved: Bool = false, showEmpty: Bool = false, roomType : RoomType? = nil, page: Int, limit: Int ,onSuccess: @escaping ([QChatRoom],Meta?) -> Void, onError: @escaping (QError) -> Void) {
+    public func getAllChatRooms(showParticipant:Bool = true,showRemoved: Bool = false, showEmpty: Bool = false, roomType : RoomType? = nil, page: Int, limit: Int, publishEvent : Bool = true,onSuccess: @escaping ([QChatRoom],Meta?) -> Void, onError: @escaping (QError) -> Void) {
         // api get room lists
         
         self.qiscusCore?.network.getRoomList(showParticipant: showParticipant, limit: limit, page: page, roomType: roomType, showRemoved: showRemoved, showEmpty: showEmpty) { (data, meta, error) in
@@ -404,11 +420,11 @@ extension NewQiscusCore {
                     self.qiscusCore?.database.room.save(rooms)
                     rooms.forEach({ (_room) in
                         if let _comment = _room.lastComment {
-                            if _comment.id.contains("0"){
+                            if _comment.id == "0"{
                                 //ignored
                             }else{
                                 // save last comment
-                                self.qiscusCore?.database.message.save([_comment])
+                                self.qiscusCore?.database.message.save([_comment], publishEvent: publishEvent)
                             }
                         }
                     })

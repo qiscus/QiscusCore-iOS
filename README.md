@@ -1,9 +1,9 @@
 # [QiscusCore](https://github.com/qiscus) - Messaging and Chat Core API for iOS
 [Qiscus](https://qiscus.com) Enable custom in-app messaging in your Mobile App and Web using Qiscus Chat SDK and Messaging API
 
-[![Platform](https://img.shields.io/badge/platform-iOS-orange.svg)](https://cocoapods.org/pods/QiscusCore)
+[![Platform](https://img.shields.io/badge/platform-iOS-orange.svg)](https://github.com/qiscus/QiscusCore-iOS)
 [![Languages](https://img.shields.io/badge/language-Objective--C%20%7C%20Swift-orange.svg)](https://github.com/qiscus)
-[![CocoaPods](https://img.shields.io/badge/pod-v3.0.109-green.svg)](https://cocoapods.org/pods/QiscusCore)
+[![SPM](https://img.shields.io/badge/SPM-compatible-green.svg)](https://github.com/qiscus/QiscusCore-iOS)
 
 
 
@@ -38,31 +38,64 @@ In order to keep QiscusCore focused specifically on core messaging implementatio
 * [Qiscus](https://github.com/qiscus) - An chat sdk with complete feature, simple, easy to integrate.
 
 
+## Requirements
+
+- iOS 13.0 or later (since 3.0.0-beta.24; QiscusRealtime 1.10.0 needs iOS 13 for its Phoenix websocket transport)
+- QiscusRealtime 1.10.0
+
+The realtime transport (MQTT, Phoenix, or both) follows the app setting from the server
+(`/config` `realtime_transport` and `realtime_url`, default MQTT); the SDK has no client switch.
+In `phoenix` mode some realtime features are not available, because they only exist on MQTT:
+online presence (subscribe and publish), custom room events (`publishEvent` / `subscribeEvent`)
+and realtime messages of channel rooms (they arrive through the periodic sync). `both` keeps
+them on MQTT next to Phoenix.
+
 ## Installation
 
-[CocoaPods](https://cocoapods.org) is a dependency manager for Cocoa projects. You can install it with the following command:
+Use Swift Package Manager (recommended) or Carthage.
 
-```bash
-$ gem install cocoapods
+> **CocoaPods is deprecated.** CocoaPods trunk became read-only on 2 December 2026, so new
+> QiscusCore versions (3.0.0-beta.24 and later, which need QiscusRealtime 1.10.0) are not published
+> as pods. Versions already on trunk keep working, but they do not get the Phoenix realtime transport
+> or later fixes. Move to Swift Package Manager or Carthage.
+
+### Swift Package Manager
+
+In Xcode: **File > Add Package Dependencies...**, enter `https://github.com/qiscus/QiscusCore-iOS.git`
+and pick the version (for example `3.0.0-beta.24`). QiscusRealtime and SwiftyJSON are resolved
+automatically.
+
+In a `Package.swift`:
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/qiscus/QiscusCore-iOS.git", exact: "3.0.0-beta.24"),
+],
+targets: [
+    .target(name: "<Your Target Name>", dependencies: [
+        .product(name: "QiscusCore", package: "QiscusCore-iOS"),
+    ]),
+]
 ```
 
-To integrate QiscusCore into your Xcode project using CocoaPods, specify it in your `Podfile`:
+### Carthage
 
-```ruby
-source 'https://github.com/CocoaPods/Specs.git'
-platform :ios, '10.0'
-use_frameworks!
+Add to your `Cartfile`:
 
-target '<Your Target Name>' do
-    pod 'QiscusCore',
-end
+```
+github "qiscus/QiscusCore-iOS" == 3.0.0-beta.24
 ```
 
-Then, run the following command:
+Then run `carthage update --use-xcframeworks --platform iOS` and add `QiscusCore.xcframework`,
+`QiscusRealtime.xcframework` and their dependencies (see `Cartfile` / `Cartfile.resolved`) to your target.
 
-```bash
-$ pod install
-```
+### Migrating from CocoaPods
+
+1. Remove `pod 'QiscusCore'` (and `pod 'QiscusRealtime'` if you added it) from your `Podfile`, then run
+   `pod install` (or `pod deintegrate` when it was your only pod).
+2. Add QiscusCore with Swift Package Manager or Carthage as above.
+3. Make sure your deployment target is iOS 13.0 or later.
+
 ## Setup
 
 ### Init AppId

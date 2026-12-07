@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
 s.name         = "QiscusCore"
-s.version      = "3.0.0-beta.23"
+s.version      = "3.0.0-beta.24"
 s.summary      = "Qiscus Core SDK for iOS"
 s.description  = <<-DESC
 Qiscus SDK for iOS contains Qiscus public Model.
@@ -14,8 +14,8 @@ s.source_files  = "QiscusCore", "Source/QiscusCore/**/*.{h,m,swift,xib}"
 s.resource_bundles = {
     'QiscusCore' => ['Source/QiscusCore/**/*.{lproj,xib,xcassets,imageset,png,xcdatamodeld,xcdatamodel}']
 }
-s.platform      = :ios, "12.0"
+s.platform      = :ios, "13.0"
 s.ios.frameworks = ["UIKit", "QuartzCore", "CFNetwork", "Security", "Foundation", "MobileCoreServices", "CoreData"]
-s.dependency 'QiscusRealtime', '1.9.0'
+s.dependency 'QiscusRealtime', '1.10.0'
 s.dependency 'SwiftyJSON'
 end

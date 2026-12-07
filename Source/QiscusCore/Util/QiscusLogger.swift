@@ -62,10 +62,17 @@ public class QiscusLogger: NSObject {
         HOST: \(host)\n
         """
         for (key,value) in request.allHTTPHeaderFields ?? [:] {
-            logOutput += "\(key): \(value) \n"
+            // the user token is a credential: never log it
+            let shown = key.caseInsensitiveCompare("QISCUS-SDK-TOKEN") == .orderedSame ? "<redacted>" : value
+            logOutput += "\(key): \(shown) \n"
         }
         if let body = request.httpBody {
-            logOutput += "\n \(NSString(data: body, encoding: String.Encoding.utf8.rawValue) ?? "")"
+            if QiscusLogger.carriesCredentials(request.url) {
+                // login / refresh token / logout bodies carry the password or the tokens
+                logOutput += "\n <redacted>"
+            } else {
+                logOutput += "\n \(NSString(data: body, encoding: String.Encoding.utf8.rawValue) ?? "")"
+            }
         }
         
         print(logOutput)
@@ -81,7 +88,10 @@ public class QiscusLogger: NSObject {
         
         let urlAsString = request.url?.absoluteString ?? ""
         var responseMessage = ""
-        if let responseData = response {
+        if RealtimeAPI.isTokenURL(request.url) || QiscusLogger.carriesCredentials(request.url) {
+            // realtime token / login / refresh token endpoints: never log the tokens
+            responseMessage = "<redacted>"
+        } else if let responseData = response {
             responseMessage = responseData.toJsonString()
         }
         
@@ -98,5 +108,19 @@ public class QiscusLogger: NSObject {
         }
         
         print(logOutput)
+    }
+
+    /// Login, refresh token and logout requests / answers carry the password, the user token
+    /// or the refresh token.
+    static func carriesCredentials(_ url: URL?) -> Bool {
+        guard let path = url?.path else { return false }
+        return ["/login_or_register", "/auth/verify_identity_token", "/refresh_user_token", "/logout"]
+            .contains { path.hasSuffix($0) }
+    }
+
+    static func getDateTime() -> String{
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return df.string(from: Date())
     }
 }
