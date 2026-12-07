@@ -151,24 +151,42 @@ extension QParticipantDatabase {
     ///   - data: db model, if exist just update falue
     /// - Returns: db object
     internal func map(_ core: QParticipant, data: Participant? = nil) -> Participant {
-        var result : Participant
-        if let _result = data {
-            result = _result // Update data
-        }else {
-             if let db = participantStore.find(predicate: NSPredicate(format: "id = %@", core.id))?.first {
-                 result = db
-             }else{
-                // prepare create new
-                result = participantStore.generate()
+        let context = self.qiscusCore!.initDB.persistenStore.context
+        var result : Participant!
+        
+        // Lookup/create and property writes run on this core's context queue
+        context.performAndWait {
+            if let _result = data {
+                result = _result // Update data
+            }else {
+                 if let db = participantStore.find(predicate: NSPredicate(format: "id = %@", core.id))?.first {
+                     result = db
+                 }else{
+                    // prepare create new
+                    result = participantStore.generate()
+                }
             }
-        }
-        QiscusThread.background {
+            
+            // Validate participant
+            guard !result.isDeleted, result.managedObjectContext != nil else {
+                self.qiscusCore?.qiscusLogger.errorPrint("Participant is invalid, skip mapping userId = \(core.id)")
+                return
+            }
+            
+            // Refresh if existing
+            if !result.isInserted {
+                context.refresh(result, mergeChanges: true)
+            }
+            
             result.id           = core.id
             result.avatarUrl    = core.avatarUrl?.absoluteString
             result.email        = core.id
             result.username     = core.name
             result.lastCommentReadId        = Int64(core.lastMessageReadId)
             result.lastCommentReceivedId    = Int64(core.lastMessageDeliveredId)
+            
+            // Process pending changes
+            context.processPendingChanges()
         }
         return result
     }

@@ -44,10 +44,32 @@ class PresistentStore {
                 
                  container.loadPersistentStores(completionHandler: { (storeDescription, error) in
                      container.viewContext.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
+                     
+                     // Auto merge changes saved by other contexts of this container
+                     container.viewContext.automaticallyMergesChangesFromParent = true
+                     
                      if let error = error as NSError? {
                          print("Unresolved error \(error.localizedDescription), \(error.userInfo)")
                      }
                  })
+                 
+                 // Merge saves of THIS container's other contexts into its viewContext.
+                 // Runs once per container (it is cached per core below); several
+                 // cores live in one process, so saves from other containers are ignored.
+                 NotificationCenter.default.addObserver(
+                     forName: .NSManagedObjectContextDidSave,
+                     object: nil,
+                     queue: nil
+                 ) { [weak container] notification in
+                     guard let container = container,
+                           let context = notification.object as? NSManagedObjectContext,
+                           context !== container.viewContext,
+                           context.persistentStoreCoordinator === container.persistentStoreCoordinator else { return }
+                     
+                     container.viewContext.perform {
+                         container.viewContext.mergeChanges(fromContextDidSave: notification)
+                     }
+                 }
                  
                  self.qiscusCore!._persistentContainer = container
                 return self.qiscusCore!._persistentContainer!
@@ -130,27 +152,132 @@ class PresistentStore {
             }
             
             do {
-                // Process pending changes
+                // 1. Process pending changes first
                 context.processPendingChanges()
                 
+                // 2. Validate all objects before save
+                try PresistentStore.validateAllObjects(in: context, logger: logger)
+                
+                // 3. Clean up relationships
+                PresistentStore.cleanupRelationships(in: context, logger: logger)
+                
+                // 4. Process again after cleanup
+                context.processPendingChanges()
+                
+                // 5. Save
                 try context.save()
                 
+            } catch let validationError as NSError where validationError.domain == NSCocoaErrorDomain {
+                PresistentStore.handleValidationError(validationError, in: context, logger: logger)
             } catch let error as NSError {
-                logger?.errorPrint("Save error: \(error)")
-                logger?.errorPrint("Error domain: \(error.domain)")
-                logger?.errorPrint("Error code: \(error.code)")
+                PresistentStore.handleSaveError(error, in: context, logger: logger)
+            }
+        }
+    }
+    
+    /// Validate inserted/updated objects. Must run on the context queue.
+    private static func validateAllObjects(in context: NSManagedObjectContext, logger: QiscusLogger?) throws {
+        let allObjects = context.insertedObjects
+            .union(context.updatedObjects)
+            .union(context.deletedObjects)
+        
+        var validationErrors: [Error] = []
+        
+        for object in allObjects {
+            guard !object.isFault, !object.isDeleted else { continue }
+            
+            do {
+                try object.validateForUpdate()
+            } catch let error as NSError {
+                logger?.errorPrint("Validation failed for \(object.entity.name ?? "unknown"): \(error)")
+                validationErrors.append(error)
                 
-                // Rollback
-                context.rollback()
-                
-                // Log detailed errors
-                if let detailedErrors = error.userInfo[NSDetailedErrorsKey] as? [NSError] {
-                    for detailError in detailedErrors {
-                        logger?.errorPrint("Detailed error: \(detailError)")
-                    }
+                if error.code == NSValidationMissingMandatoryPropertyError,
+                   let key = error.userInfo[NSValidationKeyErrorKey] as? String {
+                    logger?.errorPrint("  Missing required property: \(key)")
                 }
             }
         }
+        
+        if let firstError = validationErrors.first {
+            throw firstError
+        }
+    }
+    
+    /// Drop deleted/detached objects from relationships. Must run on the context queue.
+    private static func cleanupRelationships(in context: NSManagedObjectContext, logger: QiscusLogger?) {
+        let allObjects = context.insertedObjects.union(context.updatedObjects)
+        
+        for object in allObjects {
+            guard !object.isFault, !object.isDeleted else { continue }
+            
+            let entity = object.entity
+            
+            // to-many relationships
+            for (name, relationship) in entity.relationshipsByName where relationship.isToMany {
+                guard let relatedSet = object.value(forKey: name) as? NSSet else {
+                    continue
+                }
+                
+                let validObjects = relatedSet.filter { obj in
+                    guard let managedObj = obj as? NSManagedObject else { return false }
+                    return !managedObj.isDeleted && managedObj.managedObjectContext != nil
+                }
+                
+                if validObjects.count != relatedSet.count {
+                    logger?.debugPrint("Cleaned relationship '\(name)' in \(entity.name ?? "unknown")")
+                    object.setValue(NSSet(array: Array(validObjects)), forKey: name)
+                }
+            }
+            
+            // to-one relationships
+            for (name, relationship) in entity.relationshipsByName where !relationship.isToMany {
+                guard let relatedObject = object.value(forKey: name) as? NSManagedObject else { continue }
+                
+                if relatedObject.isDeleted || relatedObject.managedObjectContext == nil {
+                    logger?.debugPrint("Removed invalid relationship '\(name)' in \(entity.name ?? "unknown")")
+                    object.setValue(nil, forKey: name)
+                }
+            }
+        }
+    }
+    
+    private static func handleValidationError(_ error: NSError, in context: NSManagedObjectContext, logger: QiscusLogger?) {
+        logger?.errorPrint("Validation error: \(error)")
+        logger?.errorPrint("Error code: \(error.code)")
+        
+        if let object = error.userInfo[NSValidationObjectErrorKey] as? NSManagedObject {
+            logger?.errorPrint("Failed object: \(object.entity.name ?? "unknown")")
+        }
+        if let key = error.userInfo[NSValidationKeyErrorKey] as? String {
+            logger?.errorPrint("Failed property: \(key)")
+        }
+        if let value = error.userInfo[NSValidationValueErrorKey] {
+            logger?.errorPrint("Failed value: \(value)")
+        }
+        
+        context.rollback()
+    }
+    
+    private static func handleSaveError(_ error: NSError, in context: NSManagedObjectContext, logger: QiscusLogger?) {
+        logger?.errorPrint("Save error: \(error)")
+        logger?.errorPrint("Error domain: \(error.domain)")
+        logger?.errorPrint("Error code: \(error.code)")
+        logger?.errorPrint("Error description: \(error.localizedDescription)")
+        
+        if let detailedErrors = error.userInfo[NSDetailedErrorsKey] as? [NSError] {
+            for (index, detailError) in detailedErrors.enumerated() {
+                logger?.errorPrint("Detailed error \(index): \(detailError)")
+                if detailError.code == NSValidationMultipleErrorsError {
+                    logger?.errorPrint("  Multiple validation errors")
+                } else if detailError.code == NSManagedObjectConstraintMergeError {
+                    logger?.errorPrint("  Constraint merge conflict")
+                }
+            }
+        }
+        
+        context.rollback()
+        context.refreshAllObjects()
     }
     
     func clear() {

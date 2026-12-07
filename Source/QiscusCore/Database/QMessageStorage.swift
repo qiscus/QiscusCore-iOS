@@ -293,17 +293,32 @@ extension QMessageStorage {
     ///   - data: db model, if exist just update falue
     /// - Returns: db object
     private func map(_ core: QMessage, data: Message? = nil) -> Message {
-        var result : Message
-        if let _result = data {
-            result = _result // Update data
-        }else {
-            if let db = messageStore.find(predicate: NSPredicate(format: "id = %@", core.id))?.first {
-                result = db
-            }else{
-                result = messageStore.generate() // prepare create new
+        let context = self.qiscusCore!.initDB.persistenStore.context
+        var result : Message!
+        
+        // Lookup/create and property writes run on this core's context queue
+        context.performAndWait {
+            if let _result = data {
+                result = _result // Update data
+            }else {
+                if let db = messageStore.find(predicate: NSPredicate(format: "id = %@", core.id))?.first {
+                    result = db
+                }else{
+                    result = messageStore.generate() // prepare create new
+                }
             }
-        }
-        QiscusThread.background {
+            
+            // Validate message
+            guard !result.isDeleted, result.managedObjectContext != nil else {
+                self.qiscusCore?.qiscusLogger.errorPrint("Message is invalid, skip mapping commentId = \(core.id)")
+                return
+            }
+            
+            // Refresh if existing
+            if !result.isInserted {
+                context.refresh(result, mergeChanges: true)
+            }
+            
             result.id               = core.id
             result.type             = core.type
             result.userAvatarUrl    = core.userAvatarUrl?.absoluteString
@@ -328,6 +343,9 @@ extension QMessageStorage {
             if let userExtras = core.userExtras {
                 result.userExtras   = userExtras.dict2json()
             }
+            
+            // Process pending changes
+            context.processPendingChanges()
         }
         return result
     }
