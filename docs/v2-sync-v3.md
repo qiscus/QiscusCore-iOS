@@ -38,18 +38,18 @@ statics, `QMessage` / `QChatRoom` / `QAccount` models.
 | `a9e54f4` 2025-07-03 | - fix crash clearAllComment - fix crash when call getRoomInfo - bump up version 1.14.1 | Ported in this PR (1cb75d2) |  |
 | `7f4bd15` 2025-06-17 | bump up version 1.14.0 and add feature new typing room | Ported in this PR (c99407f) | Delegate and handler were in V3, the typingAI topic subscribe was missing. |
 | `289b7ca` 2025-05-20 | bugfix crash | Ported in this PR (dcbb749, ecb1742) | The worker part was already in V3. |
-| `9933d1d` 2024-12-17 | fixing crash and implementation period for clear local db SDK, by default 7 days | Ported in this PR (5db16a5) | Periodic local db clear per instance. The QiscusThread change is not ported (see d0bf236). |
+| `9933d1d` 2024-12-17 | fixing crash and implementation period for clear local db SDK, by default 7 days | Ported in this PR (5db16a5, f7d6f31) | Periodic local db clear per instance, done synchronously before loadData(). The QiscusThread change is not ported (see d0bf236). |
 | `d0bf236` 2024-11-21 | add log and improve reconnect realtime using period time | Ported in this PR (05dadd2) | Bounded reconnect backoff per instance. Not ported: moving loadData() into QiscusThread.background (V3 storages rely on QiscusThread.background running synchronously). |
 | `d5161a2` 2024-11-15 | add import UIKit for Swift Package Manager | Already present | `import UIKit` in QiscusCore.swift. |
 | `859bdca` 2024-11-06 | update param deviceId when registerDeviceToken | Ported in this PR (ac3c265) |  |
-| `69c2cf4` 2024-10-30 | fix issue status bubble message failed and pending changed to read after receiving new message | Ported in this PR (c0583ed) |  |
+| `69c2cf4` 2024-10-30 | fix issue status bubble message failed and pending changed to read after receiving new message | Ported in this PR (c0583ed) | Pending/failed messages are not marked read; sendPendingMessage syncs first. |
 | `2fa8d32` 2024-09-18 | add delegate when success refresh token and fix bug crash | Ported in this PR (5021bac) | `isSuccessAutoRefreshToken` event. The worker `global.async` change was reverted in V2 by 289b7ca. |
 | `6b33c02` 2024-08-13 | implement eventDelegate and bump up version 1.13.1 | Ported in this PR (6056b26) | eventdelegate stored on the QiscusCore instance. |
 | `9931894` 2024-07-02 | add bundleId when registerDeviceToken | Ported in this PR (ac3c265) |  |
 | `5c86ce0` 2024-04-30 | update flow refresh token | Ported in this PR (5021bac) | Refresh failure with 403 "unauthorized" sends `.isUnauthorized`. |
 | `f97912b` 2024-04-02 | update privacy info and improve mechanism update comments from some case | Already present | QMessageStorage add() also matches by id, PrivacyInfo.xcprivacy at the repo root. |
 | `436eb1c` 2023-11-17 | fix issues token after call API profile in the flow refresh token | Ported in this PR (5021bac) | QAccount(withoutToken:current:) for my_profile / update profile. |
-| `ce05075` 2023-11-13 | fix issues looping when failing to send a message | Ported in this PR (c0583ed) |  |
+| `ce05075` 2023-11-13 | fix issues looping when failing to send a message | Ported in this PR (c0583ed, f7d6f31, c6d98cc) | Validation / 4xx errors fail; 5xx, 408, 429 and an expired token stay pending, at most 5 times per message, then fail (V2 kept them pending forever). A sent message is never downgraded. |
 | `05d9053` 2023-08-11 | add param publishEvent in func getAllRoom() & getAllChatRooms() | Ported in this PR (8eef2b2) |  |
 | `5ce8358` 2023-07-27 | add config enable refresh token feature | Ported in this PR (5021bac) | enable_refresh_token (default false) per instance. |
 | `566c91d` 2023-07-25 | clear local storage before calling api login if was login but not call api logout | Ported in this PR (3059a85) | Local cleanup (stopQiscusCore) before getNonce/getJWTNonce/loginOrRegister/setUser. |
