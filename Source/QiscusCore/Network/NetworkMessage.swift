@@ -150,6 +150,14 @@ extension NetworkManager {
 
                             }else{
                                 switch response.statusCode {
+                                case 403 where data.lowercased().contains("unauthorized. token is expired"):
+                                    // the token is refreshed (auto refresh or refreshToken): keep it pending, it is sent again
+                                    if let comment = self.qiscusCore?.database.message.find(uniqueId: uniqueTempId){
+                                        let pending = comment
+                                        pending.status  = .pending
+                                        self.qiscusCore?.database.message.save([pending])
+                                    }
+                                    completion(nil, "json: \(jsondata)")
                                 case 400...599:
                                     if let comment = self.qiscusCore?.database.message.find(uniqueId: uniqueTempId){
                                         let failed = comment

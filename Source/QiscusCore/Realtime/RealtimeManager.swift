@@ -145,6 +145,41 @@ public class RealtimeManager {
         }
     }
     
+    /// The comment / update comment / notification topics are keyed by the user token:
+    /// unsubscribe the ones of the old token before a token refresh ...
+    func unsubcribeCommentUpdateComemntNotification(token: String){
+        guard let c = self.qiscusCore?.client, !token.isEmpty else {
+            return
+        }
+        if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
+            mqttAsync {
+                c.unsubscribe(endpoint: .comment(token: token))
+                c.unsubscribe(endpoint: .updateComment(token: token))
+                c.unsubscribe(endpoint: .notification(token: token))
+            }
+        }
+    }
+
+    /// ... and subscribe the ones of the current (refreshed) token.
+    func subcribeCommentUpdateComemntNotification(){
+        guard let c = self.qiscusCore?.client else {
+            return
+        }
+        if let user = self.qiscusCore?.getUserData(), !user.token.isEmpty {
+            if self.qiscusCore?.config.isEnableDisableRealtimeManually == true {
+                if !mqttSync({ c.subscribe(endpoint: .comment(token: user.token)) }) {
+                    self.appendPendingSubscribeTopic(.comment(token: user.token))
+                }
+                if !mqttSync({ c.subscribe(endpoint: .updateComment(token: user.token)) }) {
+                    self.appendPendingSubscribeTopic(.updateComment(token: user.token))
+                }
+                if !mqttSync({ c.subscribe(endpoint: .notification(token: user.token)) }) {
+                    self.appendPendingSubscribeTopic(.notification(token: user.token))
+                }
+            }
+        }
+    }
+    
     /// Subscribe comment(deliverd and read), typing by member in the room, and online status
     ///
     /// - Parameter rooms: array of rooms

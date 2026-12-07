@@ -153,6 +153,16 @@ public class QiscusWorkerManager {
         }
     }
     
+    /// After a token refresh: send the pending messages again and run /sync + sync event
+    /// with the new token (fire and forget, the refresh caller does not wait for it).
+    func syncAfterTokenRefresh() {
+        DispatchQueue.global(qos: .background).async {
+            guard self.qiscusCore?.hasSetupUser() == true else { return }
+            self.pending()
+            self.synchronize()
+        }
+    }
+    
     // for condition sync 30s
     private func synchronize(){
         var id = self.qiscusCore?.config.syncId

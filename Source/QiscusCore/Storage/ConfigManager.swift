@@ -200,6 +200,8 @@ public class ConfigManager : NSObject {
         defaults.set(data.lastMessageId, forKey: filename("lastMessageId"))
         defaults.set(data.avatarUrl, forKey: filename("avatarUrl"))
         defaults.set(data.extras, forKey: filename("extras"))
+        defaults.set(data.refreshToken, forKey: filename("refreshToken"))
+        defaults.set(data.tokenExpiresAt, forKey: filename("tokenExpiresAt"))
     }
     
     private func loadUser() -> QAccount? {
@@ -215,6 +217,8 @@ public class ConfigManager : NSObject {
             user.avatarUrl          = storage.url(forKey: filename("avatarUrl")) ?? URL(string: "http://")!
             user.lastSyncEventId    = storage.string(forKey: filename("lastSyncEventId")) ?? ""
             user.lastMessageId      = storage.string(forKey: filename("lastMessageId")) ?? ""
+            user.refreshToken       = storage.string(forKey: filename("refreshToken")) ?? ""
+            user.tokenExpiresAt     = storage.string(forKey: filename("tokenExpiresAt")) ?? ""
             self.userCache          = user
             return user
         }else {
@@ -352,6 +356,8 @@ public class ConfigManager : NSObject {
         storage.removeObject(forKey: filename("firstTime"))
         storage.removeObject(forKey: filename("enableDisableRealtimeManuallly"))
         storage.removeObject(forKey: filename("lastClearDB"))
+        storage.removeObject(forKey: filename("refreshToken"))
+        storage.removeObject(forKey: filename("tokenExpiresAt"))
 
         self.userCache = nil
     }

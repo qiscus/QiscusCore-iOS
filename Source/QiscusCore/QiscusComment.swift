@@ -16,6 +16,10 @@ extension NewQiscusCore {
     /// Anything else (no response: offline, timeout) stays pending.
     private func isPermanentSendError(_ error: String?) -> Bool {
         guard let error = error else { return false }
+        // expired user token: kept pending until the token was refreshed
+        if error.lowercased().contains("token is expired") {
+            return false
+        }
         return error.contains("Validation error")
             || error.contains("Response not JSON or undefined")
             || error.contains("failed send message")

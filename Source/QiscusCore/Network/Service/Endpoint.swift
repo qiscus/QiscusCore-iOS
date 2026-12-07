@@ -34,6 +34,8 @@ internal enum APIClient {
     case upload
     case eventReport(moduleName: String, event: String, message: String)
     case appConfig
+    case refreshUserToken(userId : String, refreshToken: String)
+    case logout(userId : String, token : String)
     case myMQTT //
 }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       
@@ -69,6 +71,10 @@ extension APIClient : EndPoint {
             return "/event_report"
         case .appConfig:
             return "/config"
+        case .refreshUserToken( _, _):
+            return "/refresh_user_token"
+        case .logout( _, _):
+            return "/logout"
         case .myMQTT:
             //dummy base url need to update
             return "/mqtt_config"
@@ -79,7 +85,7 @@ extension APIClient : EndPoint {
         switch self {
         case .sync, .syncEvent, .unread, .myProfile, .appConfig, .myMQTT:
             return .get
-        case .search, .registerDeviceToken, .removeDeviceToken, .loginRegister, .loginRegisterJWT, .upload, .nonce, .eventReport:
+        case .search, .registerDeviceToken, .removeDeviceToken, .loginRegister, .loginRegisterJWT, .upload, .nonce, .eventReport, .refreshUserToken, .logout:
             return .post
         case .updateMyProfile :
             return .patch
@@ -186,6 +192,18 @@ extension APIClient : EndPoint {
         case .appConfig :
             return .requestParameters(bodyParameters: nil, bodyEncoding: .jsonUrlEncoding, urlParameters: nil)
             
+        case .refreshUserToken(let userId, let refreshToken):
+            let param = [
+                "user_id"               : userId,
+                "refresh_token"         : refreshToken
+                ] as [String : Any]
+            return .requestParameters(bodyParameters: param, bodyEncoding: .jsonEncoding, urlParameters: nil)
+        case .logout(let userId, let token):
+            let param = [
+                "user_id"               : userId,
+                "token"                 : token
+                ] as [String : Any]
+            return .requestParameters(bodyParameters: param, bodyEncoding: .jsonEncoding, urlParameters: nil)
         case .myMQTT :
                return .requestParameters(bodyParameters: nil, bodyEncoding: .jsonUrlEncoding, urlParameters: nil)
         }

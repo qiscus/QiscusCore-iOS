@@ -81,6 +81,10 @@ class UserApiResponse {
         return QAccount(json: comment)
     }
     
+    static func userWithoutToken(from json: JSON, current: QAccount?) -> QAccount {
+        return QAccount(withoutToken: json["user"], current: current)
+    }
+    
     static func successRegisterDeviceToken(from json: JSON) -> Bool {
         let changed = json["changed"].bool ?? false
         return changed

@@ -88,6 +88,7 @@
 		3D55936E20FC89CE00AE35E5 /* QiscusCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3D55936420FC89CD00AE35E5 /* QiscusCore.framework */; };
 		3D55937320FC89CE00AE35E5 /* QiscusCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D55937220FC89CE00AE35E5 /* QiscusCoreTests.swift */; };
 		3D84A2DE2164EA92008F61A5 /* ConfigTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D84A2DD2164EA92008F61A5 /* ConfigTests.swift */; };
+		B732096814518BC16A8DA8E7 /* QiscusRequestCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 204083FAD201A4093AC9C3E3 /* QiscusRequestCoordinator.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -119,6 +120,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		204083FAD201A4093AC9C3E3 /* QiscusRequestCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QiscusRequestCoordinator.swift; path = Source/QiscusCore/Network/Service/QiscusRequestCoordinator.swift; sourceTree = "<group>"; };
 		2042F61D2F5F7FCB005972FE /* MQTTModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MQTTModel.swift; sourceTree = "<group>"; };
 		207BB4B52DE044A500712B6B /* Package.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Package.swift; sourceTree = "<group>"; };
 		20DE56F22817DDC5008B3FDB /* CocoaAsyncSocket.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = CocoaAsyncSocket.xcframework; path = Carthage/Build/CocoaAsyncSocket.xcframework; sourceTree = "<group>"; };
@@ -329,6 +331,7 @@
 				3D55936520FC89CD00AE35E5 /* Products */,
 				15FB9768ECE74131149FDB79 /* Frameworks */,
 				A7B3EB9365A421839252814F /* QKeychainAccess.swift */,
+				204083FAD201A4093AC9C3E3 /* QiscusRequestCoordinator.swift */,
 			);
 			sourceTree = "<group>";
 		};
@@ -602,6 +605,7 @@
 				3D1AC07024BEDA6F0040F736 /* QiscusComment.swift in Sources */,
 				3D1AC07124BEDA6F0040F736 /* QiscusWorkerManager.swift in Sources */,
 				0EE5C2AD5D67D887E18B9E55 /* QKeychainAccess.swift in Sources */,
+				B732096814518BC16A8DA8E7 /* QiscusRequestCoordinator.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

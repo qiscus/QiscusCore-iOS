@@ -22,6 +22,12 @@ public enum QiscusConnectionState : String{
     case disconnected   = "disconnected"
 }
 
+public enum QiscusRefreshTokenEvent : String {
+    case isUnauthorized = "unauthorized"
+    case isTokenExpired = "tokenexpired"
+    case isSuccessAutoRefreshToken = "success"
+}
+
 public protocol QiscusCoreEventDelegate {
     // MARK: Event debug
     ///
@@ -89,6 +95,16 @@ public protocol QiscusCoreDelegate {
     func gotNew(room: QChatRoom)
     
     func onChatRoomCleared(roomId : String)
+
+    /// Refresh token events (only when the app has enable_refresh_token):
+    /// `isTokenExpired` (auto refresh off: call `refreshToken`), `isUnauthorized` (logout and
+    /// setUser again) and `isSuccessAutoRefreshToken`.
+    func onRefreshToken(event: QiscusRefreshTokenEvent)
+}
+
+public extension QiscusCoreDelegate {
+    // optional: existing V3 integrations do not have to implement it
+    func onRefreshToken(event: QiscusRefreshTokenEvent) { }
 }
 
 public protocol QiscusCoreRoomDelegate {

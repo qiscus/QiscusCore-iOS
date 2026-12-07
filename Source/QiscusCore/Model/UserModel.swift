@@ -23,6 +23,8 @@ public struct QAccount {
     public var extras           : String    = ""
     public var lastMessageId    : String    = ""
     public var lastSyncEventId  : String    = ""
+    public var refreshToken     : String    = ""
+    public var tokenExpiresAt   : String    = ""
     
     init() { }
     
@@ -35,6 +37,17 @@ public struct QAccount {
         extras          = json["extras"].rawString() ?? ""
         lastMessageId   = json["last_comment_id_str"].stringValue
         lastSyncEventId = json["last_sync_event_id"].stringValue
+        refreshToken    = json["refresh_token"].string ?? ""
+        tokenExpiresAt  = json["token_expires_at"].string ?? ""
+    }
+
+    /// Profile responses (my profile / update profile) have no token: keep the token,
+    /// refresh token and expiry of the logged in user.
+    init(withoutToken json: JSON, current: QAccount?) {
+        self.init(json: json)
+        token           = current?.token ?? ""
+        refreshToken    = current?.refreshToken ?? ""
+        tokenExpiresAt  = current?.tokenExpiresAt ?? ""
     }
 }
 

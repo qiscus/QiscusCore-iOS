@@ -35,6 +35,21 @@ public class QiscusCore: NSObject {
     public var enableEventReport : Bool = false
     public var enableRealtime : Bool = true
     public var defaultUserMqtt: String = ""
+    /// From /config: `auto_refresh_token` (default true) and `enable_refresh_token` (default false)
+    public var enableAutoRefreshToken : Bool = true
+    public var enableRefreshToken : Bool = false
+    /// 401 answers since the last login / token refresh; at 10 `onRefreshToken(.isUnauthorized)` is sent
+    public var maxErrorCountInvalidToken : Int = 0
+    private let invalidTokenLock = NSLock()
+    /// Counts a 401; true when the count just reached 10.
+    func registerInvalidTokenError() -> Bool {
+        invalidTokenLock.lock()
+        defer { invalidTokenLock.unlock() }
+        maxErrorCountInvalidToken += 1
+        return maxErrorCountInvalidToken == 10
+    }
+    /// Requests of this instance wait here for /config and for a token refresh
+    lazy var requestCoordinator : QiscusRequestCoordinator = QiscusRequestCoordinator(qiscusCore: self)
     /// MQTT reconnect attempts since the last MQTT connect (bounded, see RealtimeManager.disconnect(withError:))
     public var reconnectCounter : Int = 0
     /// Local db (messages, rooms, participants) is cleared every this many days, by default 7
@@ -368,6 +383,35 @@ public class QiscusCore: NSObject {
     }
 
     
+    /// After /config: with auto refresh on, refresh a token that expired or expires within a day.
+    private func checkExpiredToken(){
+        guard self.enableAutoRefreshToken && self.enableRefreshToken else { return }
+        guard let tokenExpiresAt = self.getUserData()?.tokenExpiresAt, !tokenExpiresAt.isEmpty else { return }
+        guard let date = QiscusCore.parseTokenExpiry(tokenExpiresAt) else { return }
+        // V2 compared localized relative date strings (locale dependent); compare dates instead
+        guard date.timeIntervalSinceNow < 24 * 60 * 60 else { return }
+        self.shared.refreshToken(onSuccess: { _ in }, onError: { error in
+            let message = error.message.lowercased()
+            if message == "refresh token invalid" || message == "the request timed out." {
+                return
+            }
+            let delegate = self.delegate
+            DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+        })
+    }
+    
+    /// `token_expires_at` is ISO 8601 (with or without fractional seconds / numeric offset).
+    static func parseTokenExpiry(_ value: String) -> Date? {
+        let iso = ISO8601DateFormatter()
+        if let date = iso.date(from: value) { return date }
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = iso.date(from: value) { return date }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy'-'MM'-'dd'T'HH':'mm':'ssZ"
+        return formatter.date(from: value)
+    }
+    
     private func checkLastClearDB(){
         if let last = self.config.lastClearDB{
             let dateFormatter = DateFormatter()
@@ -426,6 +470,9 @@ public class QiscusCore: NSObject {
             self.enableRealtime = appConfig.enableRealtime
             self.enableSync = appConfig.enableSync
             self.enableSyncEvent = appConfig.enableSyncEvent
+            self.enableAutoRefreshToken = appConfig.autoRefreshToken
+            self.enableRefreshToken = appConfig.enableRefreshToken
+            self.requestCoordinator.configDidLoad()
 
             
             
@@ -489,9 +536,14 @@ public class QiscusCore: NSObject {
             
             self.setupReachability()
             
+            if self.hasSetupUser() {
+                self.checkExpiredToken()
+            }
+            
             self.eventdelegate?.onDebugEvent("InitQiscus-getAppConfig()", message: "finish load getAppConfig \(QiscusLogger.getDateTime())")
         }) { (error) in
             self.eventdelegate?.onDebugEvent("InitQiscus-getAppConfig()", message: "finish error load getAppConfig \(QiscusLogger.getDateTime()) with error =\(error.message)")
+            self.requestCoordinator.configDidLoad()
             if let appID = self.config.appID {
                 self.realtime.setup(appName: appID)
             }
@@ -675,7 +727,7 @@ public class QiscusCore: NSObject {
     public func getNonce(onSuccess: @escaping (QNonce) -> Void, onError: @escaping (QError) -> Void) {
         // logged in but clearUser()/logout() was never called: clear the previous session first
         if self.hasSetupUser() {
-            self.flowLogOut()
+            self.stopQiscusCore()
         }
         if config.appID == nil {
             fatalError("You need to set App ID")
@@ -691,7 +743,7 @@ public class QiscusCore: NSObject {
     public func getJWTNonce(onSuccess: @escaping (QNonce) -> Void, onError: @escaping (QError) -> Void) {
         // logged in but clearUser()/logout() was never called: clear the previous session first
         if self.hasSetupUser() {
-            self.flowLogOut()
+            self.stopQiscusCore()
         }
         if self.config.appID == nil {
             fatalError("You need to set App ID")
@@ -708,7 +760,7 @@ public class QiscusCore: NSObject {
     public func loginOrRegister(userID: String, userKey: String, username: String? = nil, avatarURL: URL? = nil, extras: [String:Any]? = nil, onSuccess: @escaping (QAccount) -> Void, onError: @escaping (QError) -> Void) {
         // logged in but clearUser()/logout() was never called: clear the previous session first
         if self.hasSetupUser() {
-            self.flowLogOut()
+            self.stopQiscusCore()
         }
         if config.appID == nil {
             fatalError("You need to set App ID")
@@ -717,6 +769,7 @@ public class QiscusCore: NSObject {
             // save user in local
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
+            self.maxErrorCountInvalidToken = 0
             self.realtime.connect(username: user.id, password: user.token)
             onSuccess(user)
         }) { (error) in
@@ -732,7 +785,7 @@ public class QiscusCore: NSObject {
     public func setUser(userId: String, userKey: String, username: String? = nil, avatarURL: URL? = nil, extras: [String:Any]? = nil, onSuccess: @escaping (QAccount) -> Void, onError: @escaping (QError) -> Void) {
         // logged in but clearUser()/logout() was never called: clear the previous session first
         if self.hasSetupUser() {
-            self.flowLogOut()
+            self.stopQiscusCore()
         }
         if config.appID == nil {
             fatalError("You need to set App ID")
@@ -741,6 +794,7 @@ public class QiscusCore: NSObject {
             // save user in local
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
+            self.maxErrorCountInvalidToken = 0
             self.realtime.connect(username: user.id, password: user.token)
             onSuccess(user)
         }) { (error) in
@@ -763,6 +817,7 @@ public class QiscusCore: NSObject {
             // save user in local
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
+            self.maxErrorCountInvalidToken = 0
             onSuccess(user)
         }) { (error) in
             onError(error)
@@ -782,6 +837,7 @@ public class QiscusCore: NSObject {
             // save user in local
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
+            self.maxErrorCountInvalidToken = 0
             onSuccess(user)
         }) { (error) in
             onError(error)
@@ -793,19 +849,41 @@ public class QiscusCore: NSObject {
     /// - Parameter completionHandler: The code to be executed once the request has finished, also give a user object and error.
     @available(*, deprecated, message: "will soon become unavailable.")
     public func logout(completion: @escaping (QError?) -> Void) {
-        self.flowLogOut()
-        completion(nil)
+        self.flowLogOut {
+            completion(nil)
+        }
     }
     
     /// Disconnect or logout
     ///
     /// - Parameter completionHandler: The code to be executed once the request has finished, also give a user object and error.
     public func clearUser(completion: @escaping (QError?) -> Void) {
-        self.flowLogOut()
-        completion(nil)
+        self.flowLogOut {
+            completion(nil)
+        }
     }
     
-    private func flowLogOut(){
+    /// With refresh token enabled the user token is logged out on the server first (the
+    /// local session is cleared whatever the answer), then `completion` runs.
+    private func flowLogOut(completion: @escaping () -> Void){
+        self.maxErrorCountInvalidToken = 0
+        if self.enableRefreshToken, let user = self.getUserData(), !user.id.isEmpty, !user.token.isEmpty {
+            self.network.logout(userId: user.id, token: user.token, onSuccess: { _ in
+                self.stopQiscusCore()
+                completion()
+            }, onError: { _ in
+                self.stopQiscusCore()
+                completion()
+            })
+        } else {
+            self.stopQiscusCore()
+            completion()
+        }
+    }
+    
+    /// Clears the local session: cancels requests, publishes offline, clears the db, the
+    /// config and disconnects realtime.
+    private func stopQiscusCore(){
         let clientRouter    = Router<APIClient>()
         let roomRouter      = Router<APIRoom>()
         let commentRouter   = Router<APIComment>()

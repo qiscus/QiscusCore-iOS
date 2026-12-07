@@ -493,4 +493,33 @@ public class NewQiscusCore: NSObject {
     }
 
     
+
+    // MARK: Refresh token (apps with enable_refresh_token)
+    
+    /// Refresh the user token with the refresh token of the logged in user. On success the new
+    /// token is saved, the token keyed realtime topics are moved to it, and the pending messages
+    /// and /sync run again in the background.
+    public func refreshToken(onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void ){
+        guard let core = self.qiscusCore, let user = core.getUserData(),
+              !user.id.isEmpty, !user.refreshToken.isEmpty else {
+            onError(QError(message: "Please force logout and setUser first"))
+            return
+        }
+        let oldToken = user.token
+        core.network.refreshUserToken(userId: user.id, refreshToken: user.refreshToken, onSuccess: { success in
+            DispatchQueue.main.async {
+                core.realtime.unsubcribeCommentUpdateComemntNotification(token: oldToken)
+                core.realtime.subcribeCommentUpdateComemntNotification()
+            }
+            core.worker.syncAfterTokenRefresh()
+            onSuccess(success)
+        }, onError: { error in
+            onError(error)
+        })
+    }
+    
+    /// Used by the request layer when auto refresh token is on (same as refreshToken).
+    public func autoRefreshToken(onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void ){
+        self.refreshToken(onSuccess: onSuccess, onError: onError)
+    }
 }

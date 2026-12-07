@@ -22,37 +22,96 @@ class Router<endpoint: EndPoint>: NetworkRouter {
     private let session = URLSession(configuration: .default)
     private var task: URLSessionTask?
     
+    /// timeouts and token refresh retries of one request
+    private static var maxRetryCount: Int { return 3 }
+    
     func request(_ route: endpoint, completion: @escaping NetworkRouterCompletion) {
-        DispatchQueue.global(qos: .background).sync {
-            do {
-                let request = try self.buildRequest(from: route)
-                qiscusCore?.qiscusLogger.networkLogger(request: request)
-                self.task = self.session.dataTask(with: request, completionHandler: { data, response, error in
-                    self.qiscusCore?.qiscusLogger.networkLogger(request: request, response: data)
-                    if Thread.isMainThread {
-                        completion(data, response, error)
-                    }else{
-                        if Thread.isMainThread {
-                            completion(data, response, error)
-                        } else {
-                            DispatchQueue.main.sync { completion(data, response, error) }
-                        }
-                    }
-                })
-            }catch {
-                if Thread.isMainThread {
-                    completion(nil, nil, error)
-                }else{
-                    if Thread.isMainThread {
-                        completion(nil, nil, error)
-                    } else {
-                        DispatchQueue.main.sync { completion(nil, nil, error) }
-                    }
-                    
-                }
-            }
-            self.task?.resume()
+        guard let core = self.qiscusCore else {
+            self.perform(route, retryCount: 0, completion: completion)
+            return
         }
+        // waits for /config (refresh token flags), see QiscusRequestCoordinator
+        core.requestCoordinator.submit(path: route.path) {
+            self.perform(route, retryCount: 0, completion: completion)
+        }
+    }
+    
+    private func deliver(_ completion: @escaping NetworkRouterCompletion, _ data: Data?, _ response: URLResponse?, _ error: Error?) {
+        if Thread.isMainThread {
+            completion(data, response, error)
+        } else {
+            DispatchQueue.main.async { completion(data, response, error) }
+        }
+    }
+    
+    private func perform(_ route: endpoint, retryCount: Int, completion: @escaping NetworkRouterCompletion) {
+        let request: URLRequest
+        do {
+            request = try self.buildRequest(from: route)
+        } catch {
+            deliver(completion, nil, nil, error)
+            return
+        }
+        qiscusCore?.qiscusLogger.networkLogger(request: request)
+        let task = self.session.dataTask(with: request, completionHandler: { data, response, error in
+            self.qiscusCore?.qiscusLogger.networkLogger(request: request, response: data)
+            
+            if let core = self.qiscusCore, let http = response as? HTTPURLResponse,
+               self.handleAuthError(core: core, route: route, status: http.statusCode, data: data, retryCount: retryCount, completion: completion) {
+                return
+            }
+            
+            if let nsError = error as NSError?, nsError.domain == NSURLErrorDomain,
+               nsError.code == NSURLErrorTimedOut, retryCount < Router.maxRetryCount {
+                self.qiscusCore?.qiscusLogger.debugPrint("[Router] timeout \(route.path), retry \(retryCount + 1)/\(Router.maxRetryCount)")
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.5) {
+                    self.perform(route, retryCount: retryCount + 1, completion: completion)
+                }
+                return
+            }
+            
+            self.deliver(completion, data, response, error)
+        })
+        self.task = task
+        task.resume()
+    }
+    
+    /// 401 / 403 of a logged in user. With auto refresh token on, an expired / invalid token
+    /// holds the request until the token was refreshed, then sends it again (true returned,
+    /// the caller must not complete). Otherwise only the refresh token event is sent.
+    private func handleAuthError(core: QiscusCore, route: endpoint, status: Int, data: Data?, retryCount: Int, completion: @escaping NetworkRouterCompletion) -> Bool {
+        guard status == 401 || status == 403 else { return false }
+        // login / config / refresh / logout answer for themselves
+        let path = route.path
+        guard core.hasSetupUser(), core.enableRefreshToken,
+              !path.contains("refresh_user_token"), !path.contains("logout"),
+              path != QiscusRequestCoordinator.configPath else { return false }
+        
+        let message = NetworkManager.errorMessage(from: data).lowercased()
+        let delegate = core.delegate
+        if status == 403 && message == "unauthorized" {
+            // not a token problem the refresh can fix: logout and setUser again
+            DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+            return false
+        }
+        guard core.enableAutoRefreshToken else {
+            if status == 403 && message == "unauthorized. token is expired" {
+                DispatchQueue.main.async { delegate?.onRefreshToken(event: .isTokenExpired) }
+            }
+            return false
+        }
+        if status == 401 && core.registerInvalidTokenError() {
+            // 401 again and again (a token refreshed elsewhere): force logout and login
+            DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+        }
+        guard retryCount < Router.maxRetryCount else { return false }
+        core.qiscusLogger.debugPrint("[Router] \(path) auth error \(status), wait for token refresh")
+        core.requestCoordinator.waitForTokenRefresh(retry: {
+            self.perform(route, retryCount: retryCount + 1, completion: completion)
+        }, cancel: { error in
+            self.deliver(completion, nil, nil, error)
+        })
+        return true
     }
     
     func cancel() {

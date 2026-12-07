@@ -399,7 +399,8 @@ extension NetworkManager {
                         return
                     }
                     let response = ApiResponse.decode(from: responseData)
-                    let user     = UserApiResponse.user(from: response)
+                    // the profile has no token: keep the token / refresh token of the logged in user
+                    let user     = UserApiResponse.userWithoutToken(from: response, current: self.qiscusCore?.getUserData())
                     if self.qiscusCore?.hasSetupUser() == true {
                         onSuccess(user)
                     } else {
@@ -451,7 +452,7 @@ extension NetworkManager {
                         return
                     }
                     let response = ApiResponse.decode(from: responseData)
-                    let user = UserApiResponse.user(from: response)
+                    let user = UserApiResponse.userWithoutToken(from: response, current: self.qiscusCore?.getUserData())
                         onSuccess(user)
 //                    }else {
 //                        onError(QError(message: "Failed to parsing results"))
@@ -884,6 +885,66 @@ extension NetworkManager {
         }
     }
     
+
+    /// Error message of an sdk-api error body (`{"error":{"message":...}}`), empty when there is none.
+    static func errorMessage(from data: Data?) -> String {
+        guard let data = data else { return "" }
+        return JSON(data)["error"]["message"].string ?? ""
+    }
+    
+    /// Refresh the user token with the refresh token (POST refresh_user_token). On success the
+    /// new token, refresh token and expiry are saved for this QiscusCore instance.
+    func refreshUserToken(userId: String, refreshToken: String, onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
+        clientRouter.request(.refreshUserToken(userId: userId, refreshToken: refreshToken)) { (data, response, error) in
+            guard let response = response as? HTTPURLResponse else {
+                onError(QError(message: error?.localizedDescription ?? "Please check your network connection."))
+                return
+            }
+            switch self.handleNetworkResponse(response) {
+            case .success:
+                guard let responseData = data else {
+                    onError(QError(message: NetworkResponse.noData.rawValue))
+                    return
+                }
+                let result = ApiResponse.decode(from: responseData)
+                let token = result["token"].string ?? ""
+                guard !token.isEmpty, let core = self.qiscusCore, var user = core.getUserData() else {
+                    onError(QError(message: NetworkResponse.unableToDecode.rawValue))
+                    return
+                }
+                user.token = token
+                user.refreshToken = result["refresh_token"].string ?? ""
+                user.tokenExpiresAt = result["token_expires_at"].string ?? ""
+                core.config.user = user
+                core.maxErrorCountInvalidToken = 0
+                onSuccess(true)
+            case .failure(let errorMessage):
+                let message = NetworkManager.errorMessage(from: data)
+                if response.statusCode == 403 && message.lowercased() == "unauthorized" {
+                    let delegate = self.qiscusCore?.delegate
+                    DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+                }
+                onError(QError(message: message.isEmpty ? errorMessage : message))
+            }
+        }
+    }
+    
+    /// Logout the user token on the server (POST logout), used when refresh token is enabled.
+    func logout(userId: String, token: String, onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
+        clientRouter.request(.logout(userId: userId, token: token)) { (data, response, error) in
+            guard let response = response as? HTTPURLResponse else {
+                onError(QError(message: error?.localizedDescription ?? "Please check your network connection."))
+                return
+            }
+            switch self.handleNetworkResponse(response) {
+            case .success:
+                onSuccess(true)
+            case .failure(let errorMessage):
+                self.qiscusCore?.qiscusLogger.errorPrint("logout error \(response.statusCode) \(errorMessage)")
+                onError(QError(message: errorMessage))
+            }
+        }
+    }
 }
 
 
