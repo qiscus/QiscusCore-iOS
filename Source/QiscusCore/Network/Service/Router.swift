@@ -231,7 +231,10 @@ class Router<endpoint: EndPoint>: NetworkRouter {
             }
             self.perform(route, session: refreshed, retryCount: retryCount + 1, completion: completion)
         }, cancel: { error in
-            self.deliver(completion, nil, nil, error)
+            // the refresh failed because the session ended meanwhile: say so (a message send
+            // is then dropped instead of kept pending for the next user)
+            let ended = core.sessionGeneration != generation
+            self.deliver(completion, nil, nil, ended ? Router.sessionEndedError() : error)
         })
         return true
     }

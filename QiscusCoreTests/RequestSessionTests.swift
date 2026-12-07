@@ -326,4 +326,66 @@ class RequestSessionTests: XCTestCase {
 
         XCTAssertTrue(sent("/post_comment").isEmpty)
     }
+    /// sendMessage of a user who logged out before the answer: the message is not saved into
+    /// the next session (pending, it would be resent later as the next user).
+    func testSendMessageOfALoggedOutUserIsNotKeptPending() {
+        let core = makeCore(token: "token-a")
+        let message = QMessage()
+        message.type = "text"
+        message.message = "hi"
+        message.chatRoomId = "1"
+        message.uniqueId = "ios_unit_\(UUID().uuidString)"
+        let answered = expectation(description: "send answered")
+        core.shared.sendMessage(message: message, onSuccess: { _ in
+            XCTFail("sent after the session ended")
+            answered.fulfill()
+        }, onError: { _ in
+            answered.fulfill()
+        })
+        var userB = QAccount()
+        userB.id = "user-b"
+        userB.token = "token-b"
+        core.config.user = userB
+        core.bumpSessionGeneration()
+        core.requestCoordinator.configDidLoad()
+        wait(for: [answered], timeout: 5)
+
+        XCTAssertTrue(sent("/post_comment").isEmpty)
+        XCTAssertNil(core.database.message.find(uniqueId: message.uniqueId))
+    }
+
+    /// A send waiting for a token refresh whose session ends meanwhile fails as "session
+    /// ended" (dropped), not as a failed refresh (kept pending).
+    func testASendWaitingForARefreshOfAnEndedSessionFailsAsSessionEnded() {
+        let core = makeCore(token: "token-a", refreshToken: "refresh-a")
+        core.enableRefreshToken = true
+        core.enableAutoRefreshToken = true
+        RouterStubProtocol.reset { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix(RequestSessionTests.refreshPath) {
+                // another user logs in while the refresh runs: its answer is stale
+                var userB = QAccount()
+                userB.id = "user-b"
+                userB.token = "token-b"
+                core.config.user = userB
+                core.bumpSessionGeneration()
+                return (200, "{\"results\":{\"token\":\"token-a2\",\"refresh_token\":\"refresh-a2\",\"token_expires_at\":\"\"}}")
+            }
+            if request.value(forHTTPHeaderField: "QISCUS-SDK-TOKEN") == "token-a" {
+                return (401, "{\"error\":{\"message\":\"unauthorized\"}}")
+            }
+            return (200, "{\"results\":{}}")
+        }
+        core.requestCoordinator.configDidLoad()
+        let answered = expectation(description: "send answered")
+        core.network.postComment(roomId: "1", message: "hi", uniqueTempId: "unit-\(UUID().uuidString)") { result, _, failure in
+            XCTAssertNil(result)
+            XCTAssertEqual(failure, .sessionEnded)
+            answered.fulfill()
+        }
+        wait(for: [answered], timeout: 5)
+
+        XCTAssertEqual(sent("/post_comment").map { $0.token }, ["token-a"])
+        XCTAssertEqual(core.getUserData()?.token, "token-b")
+    }
 }
