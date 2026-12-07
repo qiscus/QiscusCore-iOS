@@ -121,7 +121,8 @@ public class QiscusCore: NSObject {
     }
     /// MQTT reconnect attempts since the last MQTT connect (bounded, see RealtimeManager.disconnect(withError:))
     public var reconnectCounter : Int = 0
-    /// Local db (messages, rooms, participants) is cleared every this many days, by default 7
+    /// Local db (sent messages, rooms, participants) is cleared every this many days, by
+    /// default 7; 0 or less disables it. Unsent messages are never cleared.
     public var maxDayPeriodicClearLocalDB : Int = 7
     public var defaultPassMqtt: String = ""
     
@@ -482,7 +483,10 @@ public class QiscusCore: NSObject {
         return formatter.date(from: value)
     }
     
+    /// Periodic local db clear (maxDayPeriodicClearLocalDB days, 0 or less = disabled).
+    /// Unsent messages are kept, see clearLocalDBNow().
     private func checkLastClearDB(){
+        guard self.maxDayPeriodicClearLocalDB > 0 else { return }
         if let last = self.config.lastClearDB{
             let dateFormatter = DateFormatter()
             dateFormatter.dateFormat = "yyyy'-'MM'-'dd'T'HH':'mm':'ssZ"
@@ -490,25 +494,25 @@ public class QiscusCore: NSObject {
             dateFormatter.timeZone = .current
             if let date = dateFormatter.date(from: last) {
                 let dayDiff = Calendar.current.dateComponents([.day], from: date, to: Date()).day ?? 0
-                if dayDiff >= self.maxDayPeriodicClearLocalDB {
-                    self.clearLocalDBNow()
+                if dayDiff >= self.maxDayPeriodicClearLocalDB && self.clearLocalDBNow() {
                     self.config.lastClearDB = self.getTimestamp()
                 }
             }
-        }else{
-            self.clearLocalDBNow()
+        }else if self.clearLocalDBNow() {
             self.config.lastClearDB = self.getTimestamp()
         }
     }
     
-    /// Periodic clear: every room / participant / message row and the caches, done before
-    /// setup's loadData() so the caches are not filled with rows that are deleted later.
-    private func clearLocalDBNow() {
-        self.initDB.persistenStore.clearAllAndWait()
+    /// Periodic clear: rooms, participants and sent messages (the outbox stays) and the caches,
+    /// done before setup's loadData() so the caches are not filled with rows deleted later.
+    /// Returns false when the db clear failed (it is tried again on the next setup).
+    private func clearLocalDBNow() -> Bool {
+        let succeeded = self.initDB.persistenStore.clearAllAndWait()
         self.dataDBQMessage = [QMessage]()
         self.dataDBQChatRoom = [QChatRoom]()
         self.dataDBQParticipant = [QParticipant]()
-        self.fileManager.clearTempFolder()
+        // temp files are left alone: an unsent file message may still need its upload
+        return succeeded
     }
     
     private func getTimestamp() -> String {
@@ -869,10 +873,6 @@ public class QiscusCore: NSObject {
     /// - Parameter completion: @escaping with Optional(QNonce) and String Optional(error)
     @available(*, deprecated, message: "will soon become unavailable.")
     public func getNonce(onSuccess: @escaping (QNonce) -> Void, onError: @escaping (QError) -> Void) {
-        // logged in but clearUser()/logout() was never called: clear the previous session first
-        if self.hasSetupUser() {
-            self.stopQiscusCore()
-        }
         if config.appID == nil {
             fatalError("You need to set App ID")
         }
@@ -885,10 +885,6 @@ public class QiscusCore: NSObject {
     ///
     /// - Parameter completion: @escaping with Optional(QNonce) and String Optional(error)
     public func getJWTNonce(onSuccess: @escaping (QNonce) -> Void, onError: @escaping (QError) -> Void) {
-        // logged in but clearUser()/logout() was never called: clear the previous session first
-        if self.hasSetupUser() {
-            self.stopQiscusCore()
-        }
         if self.config.appID == nil {
             fatalError("You need to set App ID")
         }
@@ -902,10 +898,7 @@ public class QiscusCore: NSObject {
     ///
     @available(*, deprecated, message: "will soon become unavailable.")
     public func loginOrRegister(userID: String, userKey: String, username: String? = nil, avatarURL: URL? = nil, extras: [String:Any]? = nil, onSuccess: @escaping (QAccount) -> Void, onError: @escaping (QError) -> Void) {
-        // logged in but clearUser()/logout() was never called: clear the previous session first
-        if self.hasSetupUser() {
-            self.stopQiscusCore()
-        }
+        self.clearSessionIfAnotherUser(userID)
         if config.appID == nil {
             fatalError("You need to set App ID")
         }
@@ -928,10 +921,7 @@ public class QiscusCore: NSObject {
     /// - parameter completion          : The code to be executed once the request has finished, also give a user object and error.
     ///
     public func setUser(userId: String, userKey: String, username: String? = nil, avatarURL: URL? = nil, extras: [String:Any]? = nil, onSuccess: @escaping (QAccount) -> Void, onError: @escaping (QError) -> Void) {
-        // logged in but clearUser()/logout() was never called: clear the previous session first
-        if self.hasSetupUser() {
-            self.stopQiscusCore()
-        }
+        self.clearSessionIfAnotherUser(userId)
         if config.appID == nil {
             fatalError("You need to set App ID")
         }
@@ -960,6 +950,8 @@ public class QiscusCore: NSObject {
             fatalError("You need to set App ID")
         }
         network.login(identityToken: token, onSuccess: { (user) in
+            // a JWT login of another user: clear the previous session (same user: keep it)
+            self.clearSessionIfAnotherUser(user.id)
             // save user in local
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
@@ -981,6 +973,8 @@ public class QiscusCore: NSObject {
             fatalError("You need to set App ID")
         }
         network.login(identityToken: token, onSuccess: { (user) in
+            // a JWT login of another user: clear the previous session (same user: keep it)
+            self.clearSessionIfAnotherUser(user.id)
             // save user in local
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
@@ -1033,6 +1027,16 @@ public class QiscusCore: NSObject {
         } else {
             self.stopQiscusCore()
             completion()
+        }
+    }
+    
+    /// A login while another user is still logged in (clearUser()/logout() was never called)
+    /// clears that session first. A login of the same user keeps it: the widget logs in again
+    /// on every initiateChat, and the db holds its unsent messages.
+    private func clearSessionIfAnotherUser(_ userId: String) {
+        guard self.hasSetupUser(), let current = self.getUserData() else { return }
+        if current.id.lowercased() != userId.lowercased() {
+            self.stopQiscusCore()
         }
     }
     

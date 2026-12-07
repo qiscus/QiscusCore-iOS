@@ -314,16 +314,25 @@ class PresistentStore {
         recoverFromSaveError(error, in: context, logger: logger)
     }
     
-    /// Deletes every Room / Participant / Message row of this core's store before it returns
-    /// (batch delete merged into the viewContext). Used by the periodic local db clear at
-    /// setup, which runs right before loadData() fills the caches from the db.
-    func clearAllAndWait() {
-        guard #available(iOS 10.0, *) else { return }
+    /// Deletes the Room / Participant / Message rows of this core's store before it returns
+    /// (batch delete merged into the viewContext). Messages not sent yet (sending, pending,
+    /// failed) are kept: they are the outbox. Used by the periodic local db clear at setup,
+    /// which runs right before loadData() fills the caches from the db.
+    /// Returns false when a delete failed.
+    @discardableResult
+    func clearAllAndWait() -> Bool {
+        guard #available(iOS 10.0, *) else { return false }
         let context = persistentContainer.viewContext
         let logger = qiscusCore?.qiscusLogger
+        let outbox = [QMessageStatus.sending, .pending, .failed].map { $0.rawValue }
+        var succeeded = true
         context.performAndWait {
             for entity in ["Message", "Participant", "Room"] {
-                let request = NSBatchDeleteRequest(fetchRequest: NSFetchRequest<NSFetchRequestResult>(entityName: entity))
+                let fetch = NSFetchRequest<NSFetchRequestResult>(entityName: entity)
+                if entity == "Message" {
+                    fetch.predicate = NSPredicate(format: "NOT (status IN %@)", outbox)
+                }
+                let request = NSBatchDeleteRequest(fetchRequest: fetch)
                 request.resultType = .resultTypeObjectIDs
                 do {
                     let result = try context.execute(request) as? NSBatchDeleteResult
@@ -332,10 +341,12 @@ class PresistentStore {
                                                             into: [context])
                     }
                 } catch {
+                    succeeded = false
                     logger?.errorPrint("Failed to clear \(entity): \(error.localizedDescription)")
                 }
             }
         }
+        return succeeded
     }
     
     func clear() {
