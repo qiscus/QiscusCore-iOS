@@ -825,7 +825,9 @@ extension RealtimeManager: QiscusRealtimeDelegate {
         if let commentDB = self.qiscusCore?.database.message.find(id: comment.chatRoomId){
             //ignored for status sent from my self / after postComment
         }else{
-            self.qiscusCore?.database.message.save([comment])
+            DispatchQueue.global(qos: .background).sync {
+                self.qiscusCore?.database.message.save([comment])
+            }
         }
         
         
