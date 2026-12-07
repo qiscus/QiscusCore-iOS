@@ -89,6 +89,7 @@
 		3D55936E20FC89CE00AE35E5 /* QiscusCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3D55936420FC89CD00AE35E5 /* QiscusCore.framework */; };
 		3D55937320FC89CE00AE35E5 /* QiscusCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D55937220FC89CE00AE35E5 /* QiscusCoreTests.swift */; };
 		3D84A2DE2164EA92008F61A5 /* ConfigTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D84A2DD2164EA92008F61A5 /* ConfigTests.swift */; };
+		533D8CA21302E2B229C178B4 /* QiscusSendTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBADA2189DD78AC0800AF1E0 /* QiscusSendTracker.swift */; };
 		B732096814518BC16A8DA8E7 /* QiscusRequestCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 204083FAD201A4093AC9C3E3 /* QiscusRequestCoordinator.swift */; };
 /* End PBXBuildFile section */
 
@@ -213,6 +214,7 @@
 		3D84A2DD2164EA92008F61A5 /* ConfigTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigTests.swift; sourceTree = "<group>"; };
 		A7B3EB9365A421839252814F /* QKeychainAccess.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QKeychainAccess.swift; path = Source/QiscusCore/Util/QKeychainAccess.swift; sourceTree = "<group>"; };
 		BC7FECD5EA8E25CB7F554EE6 /* RealtimeEndpoint.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RealtimeEndpoint.swift; path = Source/QiscusCore/Network/Service/RealtimeEndpoint.swift; sourceTree = "<group>"; };
+		CBADA2189DD78AC0800AF1E0 /* QiscusSendTracker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QiscusSendTracker.swift; path = Source/QiscusCore/Util/QiscusSendTracker.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -337,6 +339,7 @@
 				204083FAD201A4093AC9C3E3 /* QiscusRequestCoordinator.swift */,
 				0362D70CD45836FEC0774796 /* RealtimeTransportSelector.swift */,
 				BC7FECD5EA8E25CB7F554EE6 /* RealtimeEndpoint.swift */,
+				CBADA2189DD78AC0800AF1E0 /* QiscusSendTracker.swift */,
 			);
 			sourceTree = "<group>";
 		};
@@ -612,6 +615,7 @@
 				B732096814518BC16A8DA8E7 /* QiscusRequestCoordinator.swift in Sources */,
 				261F184C39105B2B32BCCB06 /* RealtimeTransportSelector.swift in Sources */,
 				0A62CD36FFF7C4BB5AE4D683 /* RealtimeEndpoint.swift in Sources */,
+				533D8CA21302E2B229C178B4 /* QiscusSendTracker.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

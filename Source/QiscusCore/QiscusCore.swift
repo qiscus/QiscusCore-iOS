@@ -105,6 +105,8 @@ public class QiscusCore: NSObject {
         _maxErrorCountInvalidToken += 1
         return _maxErrorCountInvalidToken == 10
     }
+    /// Messages being sent and the resend backoff of pending ones (see QiscusSendTracker)
+    let sendTracker = QiscusSendTracker()
     /// Requests of this instance wait here for /config and for a token refresh (one per
     /// instance, created on first use under a lock: requests may start from any thread)
     private let requestCoordinatorLock = NSLock()
@@ -1038,6 +1040,7 @@ public class QiscusCore: NSObject {
     /// config and disconnects realtime.
     private func stopQiscusCore(){
         self.bumpSessionGeneration()
+        self.sendTracker.reset()
         let clientRouter    = Router<APIClient>()
         let roomRouter      = Router<APIRoom>()
         let commentRouter   = Router<APIComment>()

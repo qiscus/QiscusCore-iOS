@@ -166,3 +166,48 @@ class SendRetryLimitTests: XCTestCase {
         XCTAssertFalse(NetworkManager.isTokenExpiredMessage("Unauthorized"))
     }
 }
+
+class QiscusSendTrackerTests: XCTestCase {
+
+    func testAMessageInFlightIsNotResent() {
+        let tracker = QiscusSendTracker()
+        XCTAssertTrue(tracker.isDue("a", now: 0))
+        tracker.begin("a")
+        XCTAssertFalse(tracker.isDue("a", now: 0))
+        XCTAssertTrue(tracker.isDue("b", now: 0))
+        tracker.end("a", transientFailure: false, now: 0)
+        XCTAssertTrue(tracker.isDue("a", now: 0))
+    }
+
+    func testTransientFailuresBackOffUpToFiveMinutes() {
+        let tracker = QiscusSendTracker()
+        tracker.begin("a")
+        tracker.end("a", transientFailure: true, now: 100)
+        XCTAssertFalse(tracker.isDue("a", now: 104))
+        XCTAssertTrue(tracker.isDue("a", now: 105))
+        tracker.begin("a")
+        tracker.end("a", transientFailure: true, now: 200)
+        XCTAssertFalse(tracker.isDue("a", now: 209))
+        XCTAssertTrue(tracker.isDue("a", now: 210))
+        XCTAssertEqual(QiscusSendTracker.backoff(failures: 1), 5)
+        XCTAssertEqual(QiscusSendTracker.backoff(failures: 3), 20)
+        XCTAssertEqual(QiscusSendTracker.backoff(failures: 50), 300)
+        // a success forgets the backoff
+        tracker.begin("a")
+        tracker.end("a", transientFailure: false, now: 210)
+        XCTAssertTrue(tracker.isDue("a", now: 210))
+    }
+
+    func testOverlappingSendsStayInFlightUntilTheLastEnds() {
+        let tracker = QiscusSendTracker()
+        tracker.begin("a")
+        tracker.begin("a")
+        tracker.end("a", transientFailure: false, now: 0)
+        XCTAssertFalse(tracker.isDue("a", now: 0))
+        tracker.end("a", transientFailure: false, now: 0)
+        XCTAssertTrue(tracker.isDue("a", now: 0))
+        tracker.begin("b")
+        tracker.reset()
+        XCTAssertTrue(tracker.isDue("b", now: 0))
+    }
+}

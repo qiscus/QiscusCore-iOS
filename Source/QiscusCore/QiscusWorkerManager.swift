@@ -210,7 +210,10 @@ public class QiscusWorkerManager {
     }
     
     private func sendPendingMessage(){
-        guard let comments = self.qiscusCore?.database.message.find(status: .pending) else { return }
+        guard let core = self.qiscusCore,
+              let pending = core.database.message.find(status: .pending) else { return }
+        // not the ones being sent right now, nor the ones still in their resend backoff
+        let comments = pending.filter { core.sendTracker.isDue($0.uniqueId) }
         
         if comments.count >= 1 {
             self.synchronize()

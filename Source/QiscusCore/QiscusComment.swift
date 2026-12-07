@@ -117,9 +117,12 @@ extension NewQiscusCore {
         }
 
         // send message to server
+        // in flight: the pending worker does not send it again meanwhile
+        self.qiscusCore?.sendTracker.begin(_comment.uniqueId)
         self.qiscusCore?.network.postComment(roomId: comment.chatRoomId, type: comment.type, message: comment.message, payload: comment.payload, extras: comment.extras, uniqueTempId: comment.uniqueId) { (result, error, failure) in
             
             if let commentResult = result {
+                self.qiscusCore?.sendTracker.end(_comment.uniqueId, transientFailure: false)
                 // save in local
                 commentResult.status = .sent
                 self.qiscusCore?.database.message.save([commentResult])
@@ -134,6 +137,9 @@ extension NewQiscusCore {
                 onSuccess(commentResult)
             }else {
                 let stored = self.qiscusCore?.database.message.find(uniqueId: _comment.uniqueId)?.status
+                let delivered = stored.map { $0.intValue >= QMessageStatus.sent.intValue } ?? false
+                let stillPending = failure != .alreadySent && failure != .permanent && !delivered
+                self.qiscusCore?.sendTracker.end(_comment.uniqueId, transientFailure: stillPending)
                 if failure == .alreadySent {
                     // server already has this message; the network layer marked it sent
                     _comment.status = .sent
@@ -214,9 +220,12 @@ extension NewQiscusCore {
         }
         
         // send message to server
+        // in flight: the pending worker does not send it again meanwhile
+        self.qiscusCore?.sendTracker.begin(_comment.uniqueId)
         self.qiscusCore?.network.postComment(roomId: message.chatRoomId, type: message.type, message: message.message, payload: message.payload, extras: message.extras, uniqueTempId: message.uniqueId) { (result, error, failure) in
             
             if let commentResult = result {
+                self.qiscusCore?.sendTracker.end(_comment.uniqueId, transientFailure: false)
                 // save in local
                 commentResult.status = .sent
                 self.qiscusCore?.database.message.save([commentResult])
@@ -231,6 +240,9 @@ extension NewQiscusCore {
                 onSuccess(commentResult)
             }else {
                 let stored = self.qiscusCore?.database.message.find(uniqueId: _comment.uniqueId)?.status
+                let delivered = stored.map { $0.intValue >= QMessageStatus.sent.intValue } ?? false
+                let stillPending = failure != .alreadySent && failure != .permanent && !delivered
+                self.qiscusCore?.sendTracker.end(_comment.uniqueId, transientFailure: stillPending)
                 if failure == .alreadySent {
                     // server already has this message; the network layer marked it sent
                     _comment.status = .sent
