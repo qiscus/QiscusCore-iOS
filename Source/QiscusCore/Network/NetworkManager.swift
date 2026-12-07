@@ -770,8 +770,10 @@ extension NetworkManager {
                     }
                     d.value.onCompleted = { success in
                         if !success { return }
-                        let localPath: URL = (self.qiscusCore?.fileManager.localFilePath(for: d.value.file.url))!
-                        onSuccess(localPath)
+                        guard let localPath = self.qiscusCore?.fileManager.localFilePath(for: d.value.file.url) else { return }
+                        DispatchQueue.main.async {
+                            onSuccess(localPath)
+                        }
                     }
                 }
             }
@@ -893,7 +895,7 @@ extension NetworkManager : URLSessionDownloadDelegate {
         // the same URLSession delegate queue and with startDownload from
         // background queues.
         let download = downloadService.removeDownload(for: sourceURL)
-        if (self.qiscusCore?.fileManager.move(fromURL: sourceURL, to: location))! {
+        if self.qiscusCore?.fileManager.move(fromURL: sourceURL, to: location) == true {
             download?.file.downloaded = true
             download?.onCompleted(true)
         }
