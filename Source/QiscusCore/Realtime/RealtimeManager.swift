@@ -2431,8 +2431,10 @@ enum RealtimeManagerRules {
     /// Attempts per reload cycle, `configReloadRetryDelay` seconds apart.
     static let configReloadMaxAttempts = 3
     static let configReloadRetryDelay: TimeInterval = 15
-    /// An attempt whose request never answers counts as failed after this many seconds.
-    static let configReloadAttemptTimeout: TimeInterval = 30
+    /// An attempt whose request never answers counts as failed after this many seconds. Longer
+    /// than one /config request can take in V3: 10 s timeout, retried up to 3 times on a timeout
+    /// (Router), so a slow answer is not dropped as late while a retry runs.
+    static let configReloadAttemptTimeout: TimeInterval = 45
 
     /// The single throttle of every config reload entry point.
     /// - `configuredMode`: an app on mqtt is left alone on foreground (mqtt mode stays unchanged).
