@@ -137,6 +137,8 @@ public class RealtimeManager {
     private var lastCompanionRetryAt: TimeInterval?
     /// a 2 s check for the MQTT client (connectMQTT before setup) is scheduled
     private var mqttClientWaitScheduled: Bool = false
+    /// a slow MQTT retry (after the fast retries were used up, mqtt mode) is scheduled
+    private var slowMQTTRetryScheduled: Bool = false
 
     private func locked<T>(_ block: () -> T) -> T {
         transportLock.lock()
@@ -174,6 +176,48 @@ public class RealtimeManager {
             object: nil,
             queue: .main) { [weak self] _ in
                 self?.requestConfigReload(trigger: .foreground)
+                self?.reconnectMQTTOnForeground()
+        }
+    }
+
+    /// Back in the foreground: the MQTT retry budget starts over, and an MQTT client that gave
+    /// up (all fast retries used) is tried again right away.
+    private func reconnectMQTTOnForeground() {
+        guard let core = qiscusCore, wantsRealtimeConnection else { return }
+        core.reconnectCounter = 0
+        guard currentCapabilities.connectsMQTT, core.enableRealtime,
+              core.config.isEnableDisableRealtimeManually == true,
+              let c = core.client, mqttSync({ c.isConnect }) == false else { return }
+        retryMQTTNow()
+    }
+
+    /// mqtt mode, after the fast retries were used up: one retry every
+    /// RealtimeManagerRules.mqttCompanionRetryInterval (5 min), until connected or stopped.
+    private func scheduleSlowMQTTRetry() {
+        let schedule: Bool = locked {
+            guard !slowMQTTRetryScheduled else { return false }
+            slowMQTTRetryScheduled = true
+            return true
+        }
+        guard schedule else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + RealtimeManagerRules.mqttCompanionRetryInterval) { [weak self] in
+            guard let self = self else { return }
+            self.locked { self.slowMQTTRetryScheduled = false }
+            guard let core = self.qiscusCore, self.wantsRealtimeConnection,
+                  self.currentCapabilities.connectsMQTT, core.enableRealtime,
+                  core.config.isEnableDisableRealtimeManually == true else { return }
+            if let c = core.client, self.mqttSync({ c.isConnect }) { return }
+            core.reconnectCounter = 0
+            self.retryMQTTNow()
+        }
+    }
+
+    /// New MQTT client from the load balancer (retryConnect) and connect it for the current user.
+    private func retryMQTTNow() {
+        guard let core = qiscusCore else { return }
+        core.retryConnect { [weak self] success in
+            guard success, let self = self, let user = self.qiscusCore?.getProfile() else { return }
+            self.reconnectAfterDisconnect(username: user.id, password: user.token)
         }
     }
 
@@ -1513,7 +1557,11 @@ extension RealtimeManager: QiscusRealtimeDelegate {
                 
                 // bounded in every mode: in `both` only an MQTT connect resets the counter
                 if !RealtimeManagerRules.mayReconnectMQTT(attempts: (self.qiscusCore?.reconnectCounter ?? 0)) {
-                    //stop call reconnect
+                    // fast retries used up: in mqtt mode try again every few minutes (in `both`
+                    // the presence heartbeat retries the MQTT companion, retryMQTTCompanionIfDue)
+                    if !caps.connectsPhoenix {
+                        scheduleSlowMQTTRetry()
+                    }
                     return
                 }else{
                     self.qiscusCore?.retryConnect { (success) in

@@ -816,6 +816,8 @@ public class QiscusCore: NSObject {
 //            }
             // set delegate
             self.connectionDelegate = delegate
+            // an explicit connect starts the MQTT retry budget over
+            self.reconnectCounter = 0
             // connect qiscus realtime server
             self.realtime.connect(username: user.id, password: user.token)
             return true
@@ -907,6 +909,7 @@ public class QiscusCore: NSObject {
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
             self.maxErrorCountInvalidToken = 0
+            self.reconnectCounter = 0
             self.bumpSessionGeneration()
             self.realtime.connect(username: user.id, password: user.token)
             onSuccess(user)
@@ -930,6 +933,7 @@ public class QiscusCore: NSObject {
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
             self.maxErrorCountInvalidToken = 0
+            self.reconnectCounter = 0
             self.bumpSessionGeneration()
             self.realtime.connect(username: user.id, password: user.token)
             onSuccess(user)
@@ -956,6 +960,7 @@ public class QiscusCore: NSObject {
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
             self.maxErrorCountInvalidToken = 0
+            self.reconnectCounter = 0
             self.bumpSessionGeneration()
             onSuccess(user)
         }) { (error) in
@@ -979,6 +984,7 @@ public class QiscusCore: NSObject {
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
             self.maxErrorCountInvalidToken = 0
+            self.reconnectCounter = 0
             self.bumpSessionGeneration()
             onSuccess(user)
         }) { (error) in
@@ -1240,6 +1246,7 @@ public class QiscusCore: NSObject {
             // also right after closeRealtimeConnection(): the connected flag is only cleared by
             // the disconnect callback, but the manager already stopped its reconnects
             if self.config.isConnectedMqtt == false || !realtime.wantsRealtimeConnection {
+                self.reconnectCounter = 0
                 realtime.connect(username: user.id, password: user.token)
             }
             return true
