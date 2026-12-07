@@ -5,8 +5,9 @@ import PackageDescription
 let package = Package(
     name: "QiscusCore",
      platforms: [
-            .macOS(.v10_12),
-            .iOS(.v10),
+            // macOS 10.15 / iOS 13: minimum for QiscusRealtime 1.10.0 (Phoenix client uses URLSessionWebSocketTask)
+            .macOS(.v10_15),
+            .iOS(.v13),
     ],
     products: [
         .library(
@@ -14,7 +15,7 @@ let package = Package(
             targets: ["QiscusCore"]),
     ],
     dependencies: [
-       .package(url: "https://github.com/qiscus/QiscusRealtime-iOS.git", .upToNextMajor(from: "1.7.0")),
+       .package(url: "https://github.com/qiscus/QiscusRealtime-iOS.git", .upToNextMajor(from: "1.10.0")),
  	.package(url: "https://github.com/SwiftyJSON/SwiftyJSON.git", from: "5.0.2")
     ],
     targets: [

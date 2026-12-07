@@ -14,8 +14,8 @@ s.source_files  = "QiscusCore", "Source/QiscusCore/**/*.{h,m,swift,xib}"
 s.resource_bundles = {
     'QiscusCore' => ['Source/QiscusCore/**/*.{lproj,xib,xcassets,imageset,png,xcdatamodeld,xcdatamodel}']
 }
-s.platform      = :ios, "12.0"
+s.platform      = :ios, "13.0"
 s.ios.frameworks = ["UIKit", "QuartzCore", "CFNetwork", "Security", "Foundation", "MobileCoreServices", "CoreData"]
-s.dependency 'QiscusRealtime', '1.9.0'
+s.dependency 'QiscusRealtime', '1.10.0'
 s.dependency 'SwiftyJSON'
 end
