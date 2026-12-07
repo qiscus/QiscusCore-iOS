@@ -32,12 +32,22 @@ struct QiscusRequestSession {
 
     /// The user token the request is sent with (empty without a logged in user).
     var token: String { return headers[QiscusRequestSession.tokenHeader] ?? "" }
+    /// The user id the request is sent with (empty without a logged in user).
+    var userId: String { return headers[QiscusRequestSession.userIdHeader] ?? "" }
 
     static let tokenHeader = "QISCUS-SDK-TOKEN"
+    static let userIdHeader = "QISCUS-SDK-USER-ID"
+
+    /// Paths still sent when the session of the request ended before it went out: the calls
+    /// that finish a logout (removeDeviceToken() right before clearUser(), the logout call).
+    /// Every other request of an ended session fails with `Router.sessionEndedError()`.
+    static let sentAfterTheSessionEnded: Set<String> = [
+        APIClient.removeDeviceToken(token: "", isDevelopment: false).path,
+        APIClient.logout(userId: "", token: "").path,
+    ]
 
     /// The session of `core` right now. The two reads are not one atomic step: a call made in
-    /// the same instant as a login / logout belongs to either session (as before), and only
-    /// the 401 handling of that one request depends on which.
+    /// the same instant as a login / logout belongs to either session (as before).
     static func current(of core: QiscusCore) -> QiscusRequestSession {
         let headers = core.HEADERS
         return QiscusRequestSession(headers: headers, generation: core.sessionGeneration)
@@ -81,6 +91,20 @@ class Router<endpoint: EndPoint>: NetworkRouter {
     }
     
     private func perform(_ route: endpoint, session requestSession: QiscusRequestSession?, retryCount: Int, completion: @escaping NetworkRouterCompletion) {
+        // A request of a user whose session ended (clearUser, another login) before it was sent
+        // is not sent: most answers are saved into the next session (profile, rooms, messages).
+        // Only the calls that finish a logout (QiscusRequestSession.sentAfterTheSessionEnded)
+        // still go out, with the headers of the user who made them. Requests made without a
+        // user (/config, nonce) are not bound to a session.
+        if let core = self.qiscusCore, let requestSession = requestSession,
+           !requestSession.token.isEmpty,
+           route.path != QiscusRequestCoordinator.configPath,
+           !QiscusRequestSession.sentAfterTheSessionEnded.contains(route.path),
+           core.sessionGeneration != requestSession.generation {
+            core.qiscusLogger.debugPrint("[Router] \(route.path) not sent: the session it was made in ended")
+            deliver(completion, nil, nil, Router.sessionEndedError())
+            return
+        }
         let request: URLRequest
         do {
             request = try self.buildRequest(from: route, headers: requestSession?.headers)
@@ -130,7 +154,10 @@ class Router<endpoint: EndPoint>: NetworkRouter {
         guard status == 401 || status == 403 else { return false }
         // a request of a session that has ended (clearUser, another login): its 401 / 403 is
         // its answer. It must not refresh, log out or count against the current session.
-        guard core.sessionGeneration == requestSession.generation else { return false }
+        guard core.sessionGeneration == requestSession.generation else {
+            core.qiscusLogger.debugPrint("[Router] \(route.path) auth error \(status) of an ended session, no refresh")
+            return false
+        }
         // login / config / refresh / logout answer for themselves
         let path = route.path
         guard core.hasSetupUser(), core.enableRefreshToken,
@@ -160,7 +187,8 @@ class Router<endpoint: EndPoint>: NetworkRouter {
         if retryCount < Router.maxRetryCount,
            current.generation == requestSession.generation,
            !requestSession.token.isEmpty, !current.token.isEmpty,
-           current.token != requestSession.token {
+           current.token != requestSession.token,
+           current.userId.lowercased() == requestSession.userId.lowercased() {
             core.qiscusLogger.debugPrint("[Router] \(path) auth error \(status) with a replaced token, send again")
             DispatchQueue.global(qos: .userInitiated).async {
                 self.perform(route, session: current, retryCount: retryCount + 1, completion: completion)
@@ -190,10 +218,11 @@ class Router<endpoint: EndPoint>: NetworkRouter {
         return true
     }
     
-    /// A request waiting for a token refresh whose session ended (clearUser, another login).
+    /// A request whose session ended (clearUser, another login) before it was sent: held for
+    /// /config, retried after a timeout, or waiting for a token refresh.
     static func sessionEndedError() -> NSError {
         return NSError(domain: "com.qiscus.router", code: 401, userInfo: [
-            NSLocalizedDescriptionKey: "The user session changed while the token was refreshed. Request cancelled."
+            NSLocalizedDescriptionKey: "The user session ended before the request was sent. Request cancelled."
         ])
     }
     

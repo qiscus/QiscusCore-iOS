@@ -12,6 +12,7 @@ import XCTest
 @testable import QiscusCore
 
 /// Answers every Router request from `handler` and records the user token it carried.
+/// A status of 0 fails the request with a timeout.
 final class RouterStubProtocol: URLProtocol {
     struct Sent: Equatable {
         let path: String
@@ -43,6 +44,10 @@ final class RouterStubProtocol: URLProtocol {
         let handler = RouterStubProtocol._handler
         RouterStubProtocol.lock.unlock()
         let (status, body) = handler?(request) ?? (200, "{\"results\":{}}")
+        if status == 0 {
+            client?.urlProtocol(self, didFailWithError: NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
+            return
+        }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -57,6 +62,7 @@ class RequestSessionTests: XCTestCase {
 
     private static let removePath = "/remove_user_device_token"
     private static let refreshPath = "/refresh_user_token"
+    private static let profilePath = "/my_profile"
     private var cores = [QiscusCore]()
 
     override func setUp() {
@@ -68,7 +74,9 @@ class RequestSessionTests: XCTestCase {
     }
 
     override func tearDown() {
-        RouterSessionConfiguration.override = nil
+        // the stub stays installed: a late request of a test (sync after a refresh, offline
+        // presence) must not reach the real server
+        RouterStubProtocol.reset { _ in (200, "{\"results\":{}}") }
         for core in cores {
             core.config.clearConfig()
             UserDefaults.standard.removeObject(forKey: core.config.prefix)
@@ -183,10 +191,14 @@ class RequestSessionTests: XCTestCase {
         let core = makeCore(token: "token-1", refreshToken: "refresh-1")
         core.enableRefreshToken = true
         core.enableAutoRefreshToken = true
+        let lock = NSLock()
+        var countWhenResent: Int? = nil
         RouterStubProtocol.reset { request in
             if request.value(forHTTPHeaderField: "QISCUS-SDK-TOKEN") == "token-1" {
                 return (401, "{\"error\":{\"message\":\"unauthorized\"}}")
             }
+            // the 401 of the replaced token was not counted (a 2xx resets the count later)
+            lock.lock(); countWhenResent = core.maxErrorCountInvalidToken; lock.unlock()
             return (200, "{\"results\":{\"success\":true}}")
         }
         let answered = expectation(description: "removal answered")
@@ -205,7 +217,8 @@ class RequestSessionTests: XCTestCase {
 
         XCTAssertEqual(sent(RequestSessionTests.removePath).map { $0.token }, ["token-1", "token-2"])
         XCTAssertTrue(sent(RequestSessionTests.refreshPath).isEmpty)
-        XCTAssertEqual(core.maxErrorCountInvalidToken, 0)
+        lock.lock(); let count = countWhenResent; lock.unlock()
+        XCTAssertEqual(count, 0)
     }
 
     /// A 401 of a request whose session ended (another user logged in meanwhile) is its
@@ -239,5 +252,58 @@ class RequestSessionTests: XCTestCase {
         XCTAssertEqual(sent(RequestSessionTests.removePath).map { $0.token }, ["token-a"])
         XCTAssertTrue(sent(RequestSessionTests.refreshPath).isEmpty)
         XCTAssertEqual(core.maxErrorCountInvalidToken, 0)
+    }
+    /// A request of a user whose session ended before it was sent is not sent (unless it
+    /// finishes the logout, see the removal tests): here another user logged in, and the old
+    /// code sent the profile read with the new user's token.
+    func testARequestHeldForTheConfigIsNotSentAfterAnotherLogin() {
+        let core = makeCore(token: "token-a")
+        let profile = expectation(description: "profile answered")
+        core.network.getProfile(onSuccess: { _ in
+            XCTFail("a read of an ended session was sent")
+            profile.fulfill()
+        }, onError: { _ in
+            profile.fulfill()
+        })
+        let update = expectation(description: "profile update answered")
+        core.network.updateProfile(displayName: "A", onSuccess: { _ in
+            XCTFail("a write of an ended session that does not finish a logout was sent")
+            update.fulfill()
+        }, onError: { _ in
+            update.fulfill()
+        })
+        var userB = QAccount()
+        userB.id = "user-b"
+        userB.token = "token-b"
+        core.config.user = userB
+        core.bumpSessionGeneration()
+        core.requestCoordinator.configDidLoad()
+        wait(for: [profile, update], timeout: 5)
+
+        XCTAssertTrue(sent(RequestSessionTests.profilePath).isEmpty)
+    }
+
+    /// A GET that timed out is retried only while its session lasts.
+    func testATimedOutReadIsNotRetriedAfterTheSessionEnded() {
+        let core = makeCore(token: "token-a")
+        core.requestCoordinator.configDidLoad()
+        RouterStubProtocol.reset { request in
+            if (request.url?.path ?? "").hasSuffix(RequestSessionTests.profilePath) {
+                // the user logs out before the retry (0.5 s after the timeout)
+                core.bumpSessionGeneration()
+                return (0, "")
+            }
+            return (200, "{\"results\":{}}")
+        }
+        let answered = expectation(description: "profile answered")
+        core.network.getProfile(onSuccess: { _ in
+            XCTFail("retried after the session ended")
+            answered.fulfill()
+        }, onError: { _ in
+            answered.fulfill()
+        })
+        wait(for: [answered], timeout: 5)
+
+        XCTAssertEqual(sent(RequestSessionTests.profilePath).map { $0.token }, ["token-a"])
     }
 }
