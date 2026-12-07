@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0EE5C2AD5D67D887E18B9E55 /* QKeychainAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B3EB9365A421839252814F /* QKeychainAccess.swift */; };
 		2042F61E2F5F7FCB005972FE /* MQTTModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2042F61D2F5F7FCB005972FE /* MQTTModel.swift */; };
 		207BB4B62DE044A500712B6B /* Package.swift in Sources */ = {isa = PBXBuildFile; fileRef = 207BB4B52DE044A500712B6B /* Package.swift */; };
 		20E266E02DE06C9C002B38AC /* Package.resolved in Resources */ = {isa = PBXBuildFile; fileRef = 20E266DF2DE06C9C002B38AC /* Package.resolved */; };
@@ -206,6 +207,7 @@
 		3D55937420FC89CE00AE35E5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		3D728919214A235E00B373A9 /* QiscusDatabase.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = QiscusDatabase.framework; sourceTree = "<group>"; };
 		3D84A2DD2164EA92008F61A5 /* ConfigTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigTests.swift; sourceTree = "<group>"; };
+		A7B3EB9365A421839252814F /* QKeychainAccess.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QKeychainAccess.swift; path = Source/QiscusCore/Util/QKeychainAccess.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -326,6 +328,7 @@
 				3D55937120FC89CE00AE35E5 /* QiscusCoreTests */,
 				3D55936520FC89CD00AE35E5 /* Products */,
 				15FB9768ECE74131149FDB79 /* Frameworks */,
+				A7B3EB9365A421839252814F /* QKeychainAccess.swift */,
 			);
 			sourceTree = "<group>";
 		};
@@ -598,6 +601,7 @@
 				3D1AC06F24BEDA6F0040F736 /* NewQiscusCore.swift in Sources */,
 				3D1AC07024BEDA6F0040F736 /* QiscusComment.swift in Sources */,
 				3D1AC07124BEDA6F0040F736 /* QiscusWorkerManager.swift in Sources */,
+				0EE5C2AD5D67D887E18B9E55 /* QKeychainAccess.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

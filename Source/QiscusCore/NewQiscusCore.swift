@@ -18,9 +18,9 @@ public class NewQiscusCore: NSObject {
     ///   - deviceToken: device token
     ///   - completion: The code to be executed once the request has finished
     @available(*, deprecated, message: "will soon become unavailable.")
-    public func register(deviceToken : String, isDevelopment:Bool = false, onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
+    public func register(deviceToken : String, isDevelopment:Bool = false, bundleId : String = "", onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
         if self.qiscusCore?.isLogined ?? false{
-            self.qiscusCore?.network.registerDeviceToken(deviceToken: deviceToken, isDevelopment: isDevelopment, onSuccess: { (success) in
+            self.qiscusCore?.network.registerDeviceToken(deviceToken: deviceToken, isDevelopment: isDevelopment, bundleId: bundleId, onSuccess: { (success) in
                 self.qiscusCore?.config.deviceToken = deviceToken
                 onSuccess(success)
             }) { (error) in
@@ -37,9 +37,11 @@ public class NewQiscusCore: NSObject {
     ///   - token: device token
     ///   - isDevelopment : default is false / using production
     ///   - completion: The code to be executed once the request has finished
-    public func registerDeviceToken(token : String, isDevelopment:Bool = false, onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
+    public func registerDeviceToken(token : String, isDevelopment:Bool = false, bundleId : String = "", onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
         if self.qiscusCore?.isLogined ?? false {
-            self.qiscusCore?.network.registerDeviceToken(deviceToken: token, isDevelopment: isDevelopment, onSuccess: { (success) in
+            let bundleID = bundleId.isEmpty ? (Bundle.main.bundleIdentifier ?? "") : bundleId
+            let deviceId = QKeychainAccess.getUUID(bundleId: bundleID) ?? ""
+            self.qiscusCore?.network.registerDeviceToken(deviceToken: token, isDevelopment: isDevelopment, bundleId: bundleID, deviceId: deviceId, onSuccess: { (success) in
                 onSuccess(success)
             }) { (error) in
                 onError(error)
