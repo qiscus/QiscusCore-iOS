@@ -254,15 +254,19 @@ extension NewQiscusCore {
             if self.qiscusCore?.isLogined ?? false {
                 self.qiscusCore?.network.getRoomInfo(roomIds: ids, roomUniqueIds: nil, showParticipant: showParticipant, showRemoved: showRemoved){ (rooms, error) in
                     if let data = rooms {
-                        // save room
-                        self.qiscusCore?.database.room.save(data)
-                        onSuccess(data)
+                        // save room inside this core's context queue, then notify on main
+                        self.qiscusCore?.initDB.persistenStore.context.perform {
+                            self.qiscusCore?.database.room.save(data)
+                            DispatchQueue.main.async {
+                                onSuccess(data)
+                            }
+                        }
                     }else {
                         onError(error ?? QError(message: "Unexpected error"))
                     }
                 }
             }else{
-                onError(QError(message: "please login Qiscus first before register deviceToken"))
+                onError(QError(message: "please login Qiscus first before getChatRooms"))
             }
         }else{
             onError(QError(message: "please setupAPPID first before call api"))
@@ -282,15 +286,19 @@ extension NewQiscusCore {
             if self.qiscusCore?.isLogined ?? false{
                 self.qiscusCore?.network.getRoomInfo(roomIds: roomIds, roomUniqueIds: nil, showParticipant: showParticipant, showRemoved: showRemoved){ (rooms, error) in
                     if let data = rooms {
-                        // save room
-                        self.qiscusCore?.database.room.save(data)
-                        onSuccess(data)
+                        // save room inside this core's context queue, then notify on main
+                        self.qiscusCore?.initDB.persistenStore.context.perform {
+                            self.qiscusCore?.database.room.save(data)
+                            DispatchQueue.main.async {
+                                onSuccess(data)
+                            }
+                        }
                     }else {
                         onError(error ?? QError(message: "Unexpected error"))
                     }
                 }
             }else{
-                onError(QError(message: "please login Qiscus first before register deviceToken"))
+                onError(QError(message: "please login Qiscus first before getChatRooms"))
             }
         }else{
             onError(QError(message: "please setupAPPID first before call api"))
@@ -311,15 +319,19 @@ extension NewQiscusCore {
             if self.qiscusCore?.isLogined ?? false {
                 self.qiscusCore?.network.getRoomInfo(roomIds: nil, roomUniqueIds: ids, showParticipant: showParticipant, showRemoved: showRemoved){ (rooms, error) in
                     if let data = rooms {
-                        // save room
-                        self.qiscusCore?.database.room.save(data)
-                        onSuccess(data)
+                        // save room inside this core's context queue, then notify on main
+                        self.qiscusCore?.initDB.persistenStore.context.perform {
+                            self.qiscusCore?.database.room.save(data)
+                            DispatchQueue.main.async {
+                                onSuccess(data)
+                            }
+                        }
                     }else {
                         onError(error ?? QError(message: "Unexpected error"))
                     }
                 }
             }else{
-                onError(QError(message: "please login Qiscus first before register deviceToken"))
+                onError(QError(message: "please login Qiscus first before getChatRooms"))
             }
         }else{
             onError(QError(message: "please setupAPPID first before call api"))
@@ -338,15 +350,19 @@ extension NewQiscusCore {
             if self.qiscusCore?.isLogined ?? false {
                 self.qiscusCore?.network.getRoomInfo(roomIds: nil, roomUniqueIds: uniqueIds, showParticipant: showParticipant, showRemoved: showRemoved){ (rooms, error) in
                     if let data = rooms {
-                        // save room
-                        self.qiscusCore?.database.room.save(data)
-                        onSuccess(data)
+                        // save room inside this core's context queue, then notify on main
+                        self.qiscusCore?.initDB.persistenStore.context.perform {
+                            self.qiscusCore?.database.room.save(data)
+                            DispatchQueue.main.async {
+                                onSuccess(data)
+                            }
+                        }
                     }else {
                         onError(error ?? QError(message: "Unexpected error"))
                     }
                 }
             }else{
-                onError(QError(message: "please login Qiscus first before register deviceToken"))
+                onError(QError(message: "please login Qiscus first before getChatRooms"))
             }
         }else{
             onError(QError(message: "please setupAPPID first before call api"))

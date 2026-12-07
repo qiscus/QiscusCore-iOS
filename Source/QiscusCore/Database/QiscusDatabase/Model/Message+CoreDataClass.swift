@@ -87,25 +87,7 @@ extension Message {
     
     /// Clear all Message data
     func clear() {
-        qiscusDatabase.persistenStore.context.perform({
-            let fetchRequest:NSFetchRequest<Message> = Message.fetchRequest()
-            do {
-                  let delete = NSBatchDeleteRequest(fetchRequest: fetchRequest as! NSFetchRequest<NSFetchRequestResult>)
-                try  self.qiscusDatabase.persistenStore.context.execute(delete)
-            } catch {
-                 // failed to clear data
-            }
-            
-        })
-        
-        
-//        let fetchRequest:NSFetchRequest<Message> = Message.fetchRequest()
-//        let delete = NSBatchDeleteRequest(fetchRequest: fetchRequest as! NSFetchRequest<NSFetchRequestResult>)
-//        do {
-//            try  QiscusDatabase.context.execute(delete)
-//        } catch  {
-//            // failed to clear data
-//        }
+        qiscusDatabase.clearAllMessage()
     }
     
     // non static
