@@ -104,7 +104,7 @@ public class RealtimeManager {
     
     func connect(username: String, password: String) {
         guard let c = self.qiscusCore?.client else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            DispatchQueue.main.asyncAfter(deadline: .now()) {
                 self.connect(username: username, password: password)
                 return
             }
@@ -856,6 +856,7 @@ extension RealtimeManager: QiscusRealtimeDelegate {
         
         switch state {
         case .connected:
+            self.qiscusCore?.reconnectCounter = 0
             self.qiscusCore?.config.isConnectedMqtt = true
             self.qiscusCore?.qiscusLogger.debugPrint("Qiscus realtime connected")
             DispatchQueue.main.async {
@@ -905,13 +906,20 @@ extension RealtimeManager: QiscusRealtimeDelegate {
         
         if self.qiscusCore?.hasSetupUser() ?? true{
             if self.qiscusCore?.enableRealtime == true && self.qiscusCore?.config.isEnableDisableRealtimeManually == true{
-                self.qiscusCore?.retryConnect { (success) in
-                    if success == true{
-                        if let user = self.qiscusCore?.getProfile() {
-                            // connect qiscus realtime server
-                            self.qiscusCore?.realtime.connect(username: user.id, password: user.token)
-                            self.qiscusCore?.qiscusLogger.debugPrint("try reconnect Qiscus realtime with server realtime from lb")
-                        }
+                guard let core = self.qiscusCore else { return }
+                if core.reconnectCounter >= 20 {
+                    //stop call reconnect
+                    return
+                }
+                core.retryConnect { [weak core] (success) in
+                    guard success == true, let core = core, let user = core.getProfile() else { return }
+                    let periode = core.reconnectCounter * 10
+                    DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(periode)) { [weak core] in
+                        guard let core = core else { return }
+                        // connect qiscus realtime server
+                        core.reconnectCounter += 1
+                        core.realtime.connect(username: user.id, password: user.token)
+                        core.qiscusLogger.debugPrint("try reconnect Qiscus realtime with server realtime from lb")
                     }
                 }
             }

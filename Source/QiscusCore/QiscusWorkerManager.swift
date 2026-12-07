@@ -13,7 +13,7 @@ public class QiscusWorkerManager {
     var isBackground : Bool = false
     func resume() {
         // MARK : Improve realtime state acurate disconnected
-        if self.qiscusCore?.isLogined ?? false {
+        if self.qiscusCore?.hasSetupUser() ?? false {
             if self.qiscusCore?.config.isEnableDisableRealtimeManually == true{
                 if self.qiscusCore?.enableSync == true {
                     self.sync()

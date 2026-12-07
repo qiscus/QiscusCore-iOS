@@ -35,6 +35,8 @@ public class QiscusCore: NSObject {
     public var enableEventReport : Bool = false
     public var enableRealtime : Bool = true
     public var defaultUserMqtt: String = ""
+    /// MQTT reconnect attempts since the last MQTT connect (bounded, see RealtimeManager.disconnect(withError:))
+    public var reconnectCounter : Int = 0
     public var defaultPassMqtt: String = ""
     
     //MQTT
@@ -482,6 +484,7 @@ public class QiscusCore: NSObject {
     @available(*, deprecated, message: "will soon become unavailable.")
     public func setup(WithAppID id: String, server: QiscusServer? = nil) {
         self.appID = id
+        self.reconnectCounter = 0
         config.appID    = id
         
         if let _server = server {
@@ -503,6 +506,7 @@ public class QiscusCore: NSObject {
     /// - Parameter WithAppID: Qiscus SDK App ID
     public func setup(AppID: String) {
         self.appID = AppID
+        self.reconnectCounter = 0
         config.appID    = AppID
         config.server   = QiscusServer(url: URL.init(string: "https://api.qiscus.com")!, realtimeURL: self.defaultRealtimeURL, realtimePort: 1885, brokerLBUrl: self.defaultBrokerUrl)
         
@@ -524,6 +528,7 @@ public class QiscusCore: NSObject {
     
     public func setupWithCustomServer(AppID: String, baseUrl: URL, brokerUrl: String, brokerLBUrl: String?) {
         self.appID = AppID
+        self.reconnectCounter = 0
         config.appID    = AppID
         
         if brokerLBUrl != nil{
