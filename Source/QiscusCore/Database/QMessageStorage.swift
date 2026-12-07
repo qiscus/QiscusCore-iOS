@@ -196,11 +196,13 @@ class QMessageStorage : QiscusStorage {
     
     // update/replace === identical object
     private func updateCommentDataEvent(old: QMessage, new: QMessage) -> Bool{
-        if let index = qiscusCore?.dataDBQMessage.index(where: { $0 === old }) {
-            qiscusCore?.dataDBQMessage[index] = new
-            return true
-        }else {
-            return false
+        DispatchQueue.global(qos: .background).sync {
+            if let index = qiscusCore?.dataDBQMessage.index(where: { $0 === old }) {
+                qiscusCore?.dataDBQMessage[index] = new
+                return true
+            }else {
+                return false
+            }
         }
     }
     
