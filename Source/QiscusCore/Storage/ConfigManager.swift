@@ -258,6 +258,26 @@ public class ConfigManager : NSObject {
         return defaults.string(forKey: filename("deviceToken")) ?? nil
     }
     
+    var lastClearDB : String?{
+        get{
+           return getLastClearDB()
+        }
+        set{
+            guard let value = newValue else { return }
+            setLastClearDB(value)
+        }
+    }
+    
+    private func setLastClearDB(_ value: String) {
+        let defaults = UserDefaults.standard
+        defaults.set(value, forKey: filename("lastClearDB"))
+    }
+    
+    private func getLastClearDB() -> String? {
+        let defaults = UserDefaults.standard
+        return defaults.string(forKey: filename("lastClearDB")) ?? nil
+    }
+    
     private func setSyncEventId(_ id: String) {
         // save in file
         let defaults = UserDefaults.standard
@@ -331,6 +351,7 @@ public class ConfigManager : NSObject {
         storage.removeObject(forKey: filename("lastMessageId"))
         storage.removeObject(forKey: filename("firstTime"))
         storage.removeObject(forKey: filename("enableDisableRealtimeManuallly"))
+        storage.removeObject(forKey: filename("lastClearDB"))
 
         self.userCache = nil
     }

@@ -37,6 +37,8 @@ public class QiscusCore: NSObject {
     public var defaultUserMqtt: String = ""
     /// MQTT reconnect attempts since the last MQTT connect (bounded, see RealtimeManager.disconnect(withError:))
     public var reconnectCounter : Int = 0
+    /// Local db (messages, rooms, participants) is cleared every this many days, by default 7
+    public var maxDayPeriodicClearLocalDB : Int = 7
     public var defaultPassMqtt: String = ""
     
     //MQTT
@@ -366,6 +368,33 @@ public class QiscusCore: NSObject {
     }
 
     
+    private func checkLastClearDB(){
+        if let last = self.config.lastClearDB{
+            let dateFormatter = DateFormatter()
+            dateFormatter.dateFormat = "yyyy'-'MM'-'dd'T'HH':'mm':'ssZ"
+            dateFormatter.locale = Locale(identifier: "en_US_POSIX")
+            dateFormatter.timeZone = .current
+            if let date = dateFormatter.date(from: last) {
+                let dayDiff = Calendar.current.dateComponents([.day], from: date, to: Date()).day ?? 0
+                if dayDiff >= self.maxDayPeriodicClearLocalDB {
+                    self.database.clear()
+                    self.config.lastClearDB = self.getTimestamp()
+                }
+            }
+        }else{
+            self.database.clear()
+            self.config.lastClearDB = self.getTimestamp()
+        }
+    }
+    
+    private func getTimestamp() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat    = "yyyy-MM-dd'T'HH:mm:ssZ"
+        formatter.timeZone      = TimeZone.current
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter.string(from: Date())
+    }
+    
     private func heartBeatForSync(timeInterval : Double = 30){
         self.heartBeatSync = QiscusSyncEventInterval.init(timeInterval: timeInterval)
         self.heartBeatSync?.eventHandler = {
@@ -498,6 +527,10 @@ public class QiscusCore: NSObject {
             config.server   = QiscusServer(url: URL.init(string: "https://api.qiscus.com")!, realtimeURL: self.defaultRealtimeURL, realtimePort: 1885, brokerLBUrl: self.defaultBrokerUrl)
         }
         
+        if self.hasSetupUser(){
+            checkLastClearDB()
+        }
+        
         if self.isLogined{
             // Populate data from db
            self.database.loadData()
@@ -517,6 +550,10 @@ public class QiscusCore: NSObject {
         config.appID    = AppID
         self.eventdelegate?.onDebugEvent("InitQiscus-setup()", message: "start with \(self.hasSetupUser() ? "was login" : "no login") \(QiscusLogger.getDateTime())")
         config.server   = QiscusServer(url: URL.init(string: "https://api.qiscus.com")!, realtimeURL: self.defaultRealtimeURL, realtimePort: 1885, brokerLBUrl: self.defaultBrokerUrl)
+        
+        if self.hasSetupUser(){
+            checkLastClearDB()
+        }
         
         if self.isLogined{
             // Populate data from db
@@ -546,6 +583,10 @@ public class QiscusCore: NSObject {
             config.server   = QiscusServer(url: baseUrl, realtimeURL: brokerUrl, realtimePort: 1885, brokerLBUrl: brokerLBUrl)
         }else{
             self.config.server   = QiscusServer(url: baseUrl, realtimeURL: brokerUrl, realtimePort: 1885, brokerLBUrl: nil)
+        }
+        
+        if self.hasSetupUser(){
+            checkLastClearDB()
         }
         
         if self.isLogined{
@@ -663,6 +704,7 @@ public class QiscusCore: NSObject {
         self.network.login(email: userID, password: userKey, username: username, avatarUrl: avatarURL?.absoluteString, extras: extras, onSuccess: { (user) in
             // save user in local
             self.config.user = user
+            self.config.lastClearDB = self.getTimestamp()
             self.realtime.connect(username: user.id, password: user.token)
             onSuccess(user)
         }) { (error) in
@@ -682,6 +724,7 @@ public class QiscusCore: NSObject {
         network.login(email: userId, password: userKey, username: username, avatarUrl: avatarURL?.absoluteString, extras: extras, onSuccess: { (user) in
             // save user in local
             self.config.user = user
+            self.config.lastClearDB = self.getTimestamp()
             self.realtime.connect(username: user.id, password: user.token)
             onSuccess(user)
         }) { (error) in
@@ -703,6 +746,7 @@ public class QiscusCore: NSObject {
         network.login(identityToken: token, onSuccess: { (user) in
             // save user in local
             self.config.user = user
+            self.config.lastClearDB = self.getTimestamp()
             onSuccess(user)
         }) { (error) in
             onError(error)
@@ -721,6 +765,7 @@ public class QiscusCore: NSObject {
         network.login(identityToken: token, onSuccess: { (user) in
             // save user in local
             self.config.user = user
+            self.config.lastClearDB = self.getTimestamp()
             onSuccess(user)
         }) { (error) in
             onError(error)
