@@ -44,7 +44,11 @@ In order to keep QiscusCore focused specifically on core messaging implementatio
 - QiscusRealtime 1.10.0
 
 The realtime transport (MQTT, Phoenix, or both) follows the app setting from the server
-(`/config` `realtime_transport` and `realtime_url`, default MQTT). No client change is needed.
+(`/config` `realtime_transport` and `realtime_url`, default MQTT); the SDK has no client switch.
+In `phoenix` mode some realtime features are not available, because they only exist on MQTT:
+online presence (subscribe and publish), custom room events (`publishEvent` / `subscribeEvent`)
+and realtime messages of channel rooms (they arrive through the periodic sync). `both` keeps
+them on MQTT next to Phoenix.
 
 ## Installation
 
