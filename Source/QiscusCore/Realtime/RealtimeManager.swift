@@ -178,6 +178,11 @@ public class RealtimeManager {
                         self.appendPendingSubscribeTopic(.typing(roomID: room.id))
                         self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe event typing from room \(room.name), then queue in pending")
                     }
+
+                    if !mqttSync({ c.subscribe(endpoint: .typingAI(roomID: room.id)) }) {
+                        self.appendPendingSubscribeTopic(.typingAI(roomID: room.id))
+                        self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe event typingAI from room \(room.name), then queue in pending")
+                    }
                     guard let participants = room.participants else { return }
                     for u in participants {
                         if !mqttSync({ c.subscribe(endpoint: .onlineStatus(user: u.id)) }) {
@@ -286,6 +291,11 @@ public class RealtimeManager {
                         self.appendPendingSubscribeTopic(.typing(roomID: room.id))
                         self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe event typing from room \(room.name), then queue in pending")
                     }
+
+                    if !mqttSync({ c.subscribe(endpoint: .typingAI(roomID: room.id)) }) {
+                        self.appendPendingSubscribeTopic(.typingAI(roomID: room.id))
+                        self.qiscusCore?.qiscusLogger.errorPrint("failed to subscribe event typingAI from room \(room.name), then queue in pending")
+                    }
                 }
             }
             
@@ -306,6 +316,7 @@ public class RealtimeManager {
                         c.unsubscribe(endpoint: .delivery(roomID: room.id))
                         c.unsubscribe(endpoint: .read(roomID: room.id))
                         c.unsubscribe(endpoint: .typing(roomID: room.id))
+                        c.unsubscribe(endpoint: .typingAI(roomID: room.id))
                         guard let participants = room.participants else { return }
                         for u in participants {
                             c.unsubscribe(endpoint: .onlineStatus(user: u.id))
@@ -348,6 +359,7 @@ public class RealtimeManager {
                         c.unsubscribe(endpoint: .delivery(roomID: room.id))
                         c.unsubscribe(endpoint: .read(roomID: room.id))
                         c.unsubscribe(endpoint: .typing(roomID: room.id))
+                        c.unsubscribe(endpoint: .typingAI(roomID: room.id))
                     }
                 }
             }
