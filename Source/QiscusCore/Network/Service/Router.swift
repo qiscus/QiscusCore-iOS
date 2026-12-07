@@ -97,7 +97,7 @@ class Router<endpoint: EndPoint>: NetworkRouter {
             DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
             return false
         }
-        let tokenExpired = status == 403 && message == "unauthorized. token is expired"
+        let tokenExpired = status == 403 && NetworkManager.isTokenExpiredMessage(message)
         guard core.enableAutoRefreshToken else {
             if tokenExpired {
                 DispatchQueue.main.async { delegate?.onRefreshToken(event: .isTokenExpired) }

@@ -135,6 +135,8 @@ public class RealtimeManager {
     private var presenceUsers: Set<String> = Set<String>()
     /// `both`: last time the presence heartbeat retried a down MQTT companion (guarded by `locked`)
     private var lastCompanionRetryAt: TimeInterval?
+    /// a 2 s check for the MQTT client (connectMQTT before setup) is scheduled
+    private var mqttClientWaitScheduled: Bool = false
 
     private func locked<T>(_ block: () -> T) -> T {
         transportLock.lock()
@@ -291,6 +293,29 @@ public class RealtimeManager {
         return locked { isStopped }
     }
 
+    /// No MQTT client yet (setup runs after /config): check again every 2 s, like V3 did, with
+    /// one pending check at a time, for the user logged in at that moment, and not after
+    /// disconnect() / logout, once the QiscusCore is gone, or when /config switched realtime off.
+    private func scheduleMQTTClientWait() {
+        let schedule: Bool = locked {
+            guard !mqttClientWaitScheduled else { return false }
+            mqttClientWaitScheduled = true
+            return true
+        }
+        guard schedule else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self = self else { return }
+            self.locked { self.mqttClientWaitScheduled = false }
+            guard let core = self.qiscusCore, self.wantsRealtimeConnection,
+                  let user = core.getUserData(), !user.token.isEmpty else { return }
+            // /config answered with realtime off: no client will be made until a reload / retry
+            if core.client == nil && core.realtimeConfig.fromServer && !core.enableRealtime {
+                return
+            }
+            self.connectMQTT(username: user.id, password: user.token)
+        }
+    }
+
     /// connect() ran and no disconnect() / logout came after it.
     var wantsRealtimeConnection: Bool {
         return locked { wantsConnection && !isStopped }
@@ -380,12 +405,7 @@ public class RealtimeManager {
             return
         }
         guard let c = self.qiscusCore?.client else {
-            // no MQTT client yet (setup runs after /config): try again later, like V3 did, but
-            // not after disconnect() / logout or once the QiscusCore is gone (no tight loop)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                guard let self = self, self.qiscusCore != nil, self.wantsRealtimeConnection else { return }
-                self.connectMQTT(username: username, password: password)
-            }
+            scheduleMQTTClientWait()
             return
         }
         

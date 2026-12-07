@@ -275,7 +275,14 @@ class PresistentStore {
             }
         }
         if !failed.isEmpty {
-            failed.forEach { context.refresh($0, mergeChanges: false) }
+            failed.forEach { object in
+                if object.isInserted {
+                    // refresh does not drop a new object: delete it instead
+                    context.delete(object)
+                } else {
+                    context.refresh(object, mergeChanges: false)
+                }
+            }
             do {
                 try context.save()
                 return

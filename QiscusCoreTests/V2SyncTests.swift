@@ -135,3 +135,34 @@ class QiscusRequestCoordinatorTests: XCTestCase {
         wait(for: [cancelled], timeout: 2)
     }
 }
+
+class SendRetryLimitTests: XCTestCase {
+
+    /// A message that keeps getting server errors stops being resent after the limit,
+    /// per message and per QiscusCore instance; a success resets it.
+    func testTransientSendErrorsAreCountedPerMessage() {
+        let core = QiscusCore()
+        let other = QiscusCore()
+        for i in 1..<QiscusCore.maxTransientSendErrors {
+            XCTAssertEqual(core.registerTransientSendError(uniqueId: "a"), i)
+        }
+        XCTAssertEqual(core.registerTransientSendError(uniqueId: "a"), QiscusCore.maxTransientSendErrors)
+        XCTAssertEqual(core.registerTransientSendError(uniqueId: "b"), 1)
+        XCTAssertEqual(other.registerTransientSendError(uniqueId: "a"), 1)
+        core.clearTransientSendErrors(uniqueId: "a")
+        XCTAssertEqual(core.registerTransientSendError(uniqueId: "a"), 1)
+    }
+
+    func testSessionGenerationChangesOnEveryBump() {
+        let core = QiscusCore()
+        let start = core.sessionGeneration
+        core.bumpSessionGeneration()
+        XCTAssertEqual(core.sessionGeneration, start + 1)
+    }
+
+    func testTokenExpiredMessageMatchesTheServerText() {
+        XCTAssertTrue(NetworkManager.isTokenExpiredMessage("Unauthorized. Token is expired"))
+        XCTAssertTrue(NetworkManager.isTokenExpiredMessage("json: {error = {message = \"Unauthorized. Token is expired\"}}"))
+        XCTAssertFalse(NetworkManager.isTokenExpiredMessage("Unauthorized"))
+    }
+}

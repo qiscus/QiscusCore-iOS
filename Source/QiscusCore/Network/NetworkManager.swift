@@ -760,9 +760,10 @@ extension NetworkManager {
                     download.onProgress = { progress in
                         onProgress(progress)
                     }
+                    let url = download.file.url
                     download.onCompleted = { success in
                         if !success { return }
-                        guard let localPath = self.qiscusCore?.fileManager.localFilePath(for: download.file.url) else { return }
+                        guard let localPath = self.qiscusCore?.fileManager.localFilePath(for: url) else { return }
                         DispatchQueue.main.async {
                             onSuccess(localPath)
                         }
@@ -770,27 +771,7 @@ extension NetworkManager {
                 }
             }
         }
-        
-        self.onProgressDownload = { progressUpload in
-            // find progress in active download queue
-            // Iterate a snapshot — the underlying dictionary is mutated
-            // from the URLSession delegate queue and background queues.
-            for d in self.downloadService.activeDownloadsSnapshot() {
-                if d.key == file.url {
-                    d.value.onProgress = { progress in
-                        onProgress(progress)
-                    }
-                    d.value.onCompleted = { success in
-                        if !success { return }
-                        guard let localPath = self.qiscusCore?.fileManager.localFilePath(for: d.value.file.url) else { return }
-                        DispatchQueue.main.async {
-                            onSuccess(localPath)
-                        }
-                    }
-                }
-            }
-        }
-  
+        // the callbacks are set by startDownload(configure:) before the task starts
     }
     
     func getUsers(limit : Int?, page: Int?, querySearch: String?, onSuccess: @escaping ([QUser], Meta) -> Void, onError: @escaping (QError) -> Void) {
@@ -897,6 +878,11 @@ extension NetworkManager {
     }
     
 
+    /// sdk-api answers an expired user token with 403 "Unauthorized. Token is expired".
+    static func isTokenExpiredMessage(_ message: String) -> Bool {
+        return message.lowercased().contains("token is expired")
+    }
+    
     /// Error message of an sdk-api error body (`{"error":{"message":...}}`), empty when there is none.
     static func errorMessage(from data: Data?) -> String {
         guard let data = data else { return "" }

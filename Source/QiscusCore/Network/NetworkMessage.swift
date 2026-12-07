@@ -110,6 +110,13 @@ extension NetworkManager {
     ///   - extras: comment extras (string on json format)
     ///   - uniqueTempId: -
     ///   - completion: @escaping when success post comment, return Optional(CommentModel) and Optional(String error message)
+    /// Counts a transient send error of the message; true once it reached the limit, so the
+    /// message becomes failed instead of being resent on every heartbeat forever.
+    private func tooManyTransientErrors(_ uniqueId: String) -> Bool {
+        guard let core = self.qiscusCore else { return false }
+        return core.registerTransientSendError(uniqueId: uniqueId) >= QiscusCore.maxTransientSendErrors
+    }
+    
     func postComment(roomId: String, type: String = "text", message: String, payload: [String:Any]? = nil, extras: [String:Any]? = nil, uniqueTempId: String = "", completion: @escaping(QMessage?, String?) -> Void) {
         commentRouter.request(.postComment(topicId: roomId, type: type, message: message, payload: payload, extras: extras, uniqueTempId: uniqueTempId)) { (data, response, error) in
             if error != nil {
@@ -125,6 +132,7 @@ extension NetworkManager {
                     }
                     let response = ApiResponse.decode(from: responseData)
                     let comment = CommentApiResponse.comment(from: response)
+                    self.qiscusCore?.clearTransientSendErrors(uniqueId: uniqueTempId)
                     completion(comment, nil)
                 case .failure(let errorMessage):
                     if data != nil {
@@ -149,9 +157,13 @@ extension NetworkManager {
                                  completion(nil, "json: \(jsondata)")
 
                             }else{
-                                switch response.statusCode {
-                                case 403 where data.lowercased().contains("unauthorized. token is expired"),
-                                     408, 429, 500...599:
+                                let code = response.statusCode
+                                let transient = (code == 403 && NetworkManager.isTokenExpiredMessage(data))
+                                    || code == 408 || code == 429 || (500...599).contains(code)
+                                // a transient error stays pending until it happened maxTransientSendErrors times
+                                let keepPending = transient && !self.tooManyTransientErrors(uniqueTempId)
+                                switch code {
+                                case _ where keepPending:
                                     // expired token (refreshed, then sent again) or a transient server
                                     // error: keep it pending so the worker sends it again
                                     if let comment = self.qiscusCore?.database.message.find(uniqueId: uniqueTempId),
@@ -161,7 +173,7 @@ extension NetworkManager {
                                         self.qiscusCore?.database.message.save([pending])
                                     }
                                     completion(nil, "json: \(jsondata)")
-                                case 400...499:
+                                case 400...599:
                                     if let comment = self.qiscusCore?.database.message.find(uniqueId: uniqueTempId){
                                         guard comment.status.intValue < QMessageStatus.sent.intValue else {
                                             // an earlier send of it succeeded: keep that status

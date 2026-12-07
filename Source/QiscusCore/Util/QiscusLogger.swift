@@ -62,7 +62,9 @@ public class QiscusLogger: NSObject {
         HOST: \(host)\n
         """
         for (key,value) in request.allHTTPHeaderFields ?? [:] {
-            logOutput += "\(key): \(value) \n"
+            // the user token is a credential: never log it
+            let shown = key.caseInsensitiveCompare("QISCUS-SDK-TOKEN") == .orderedSame ? "<redacted>" : value
+            logOutput += "\(key): \(shown) \n"
         }
         if let body = request.httpBody {
             if QiscusLogger.carriesCredentials(request.url) {

@@ -154,6 +154,7 @@ extension NewQiscusCore {
                     onError(QError.init(message: error ?? "Message already sent"))
                 }else if let stored = stored, stored.intValue >= QMessageStatus.sent.intValue {
                     // an earlier send of the same message already succeeded: never downgrade it
+                    _comment.status = stored
                     onError(QError.init(message: error ?? "Message already sent"))
                 }else if error?.hasPrefix("json:") == true && stored == .pending {
                     // server error the network layer kept pending (5xx / 408 / 429 / expired token)
@@ -255,6 +256,7 @@ extension NewQiscusCore {
                     onError(QError.init(message: error ?? "Message already sent"))
                 }else if let stored = stored, stored.intValue >= QMessageStatus.sent.intValue {
                     // an earlier send of the same message already succeeded: never downgrade it
+                    _comment.status = stored
                     onError(QError.init(message: error ?? "Message already sent"))
                 }else if error?.hasPrefix("json:") == true && stored == .pending {
                     // server error the network layer kept pending (5xx / 408 / 429 / expired token)

@@ -84,6 +84,36 @@ public class QiscusCore: NSObject {
         }
     }
     private var _maxErrorCountInvalidToken : Int = 0
+    /// Bumped on every login and every local logout: a late async answer started for another
+    /// session (logout API, ...) compares it before touching the current one.
+    private var _sessionGeneration : Int = 0
+    var sessionGeneration : Int {
+        invalidTokenLock.lock()
+        defer { invalidTokenLock.unlock() }
+        return _sessionGeneration
+    }
+    func bumpSessionGeneration() {
+        invalidTokenLock.lock()
+        _sessionGeneration += 1
+        invalidTokenLock.unlock()
+    }
+    /// Server errors (5xx / 408 / 429 / expired token) per unsent message: after
+    /// `maxTransientSendErrors` the message becomes failed instead of being resent forever.
+    static let maxTransientSendErrors = 5
+    private var transientSendErrors : [String : Int] = [:]
+    /// Counts a transient send error of the message, returns the count.
+    func registerTransientSendError(uniqueId: String) -> Int {
+        invalidTokenLock.lock()
+        defer { invalidTokenLock.unlock() }
+        let count = (transientSendErrors[uniqueId] ?? 0) + 1
+        transientSendErrors[uniqueId] = count
+        return count
+    }
+    func clearTransientSendErrors(uniqueId: String) {
+        invalidTokenLock.lock()
+        transientSendErrors.removeValue(forKey: uniqueId)
+        invalidTokenLock.unlock()
+    }
     private let invalidTokenLock = NSLock()
     /// Counts a 401; true when the count just reached 10.
     func registerInvalidTokenError() -> Bool {
@@ -899,6 +929,7 @@ public class QiscusCore: NSObject {
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
             self.maxErrorCountInvalidToken = 0
+            self.bumpSessionGeneration()
             self.realtime.connect(username: user.id, password: user.token)
             onSuccess(user)
         }) { (error) in
@@ -924,6 +955,7 @@ public class QiscusCore: NSObject {
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
             self.maxErrorCountInvalidToken = 0
+            self.bumpSessionGeneration()
             self.realtime.connect(username: user.id, password: user.token)
             onSuccess(user)
         }) { (error) in
@@ -947,6 +979,7 @@ public class QiscusCore: NSObject {
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
             self.maxErrorCountInvalidToken = 0
+            self.bumpSessionGeneration()
             onSuccess(user)
         }) { (error) in
             onError(error)
@@ -967,6 +1000,7 @@ public class QiscusCore: NSObject {
             self.config.user = user
             self.config.lastClearDB = self.getTimestamp()
             self.maxErrorCountInvalidToken = 0
+            self.bumpSessionGeneration()
             onSuccess(user)
         }) { (error) in
             onError(error)
@@ -997,9 +1031,11 @@ public class QiscusCore: NSObject {
     private func flowLogOut(completion: @escaping () -> Void){
         self.maxErrorCountInvalidToken = 0
         if self.enableRefreshToken, let user = self.getUserData(), !user.id.isEmpty, !user.token.isEmpty {
+            let generation = self.sessionGeneration
             let finish = {
-                // a late answer after another setUser: that login already cleared this session
-                if self.getUserData()?.token == user.token {
+                // a late answer after another login: that login already cleared this session
+                // (a token refresh of this session meanwhile does not change the generation)
+                if self.sessionGeneration == generation {
                     self.stopQiscusCore()
                 }
                 completion()
@@ -1018,6 +1054,7 @@ public class QiscusCore: NSObject {
     /// Clears the local session: cancels requests, publishes offline, clears the db, the
     /// config and disconnects realtime.
     private func stopQiscusCore(){
+        self.bumpSessionGeneration()
         let clientRouter    = Router<APIClient>()
         let roomRouter      = Router<APIRoom>()
         let commentRouter   = Router<APIComment>()
