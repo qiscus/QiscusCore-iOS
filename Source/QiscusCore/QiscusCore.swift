@@ -468,11 +468,8 @@ public class QiscusCore: NSObject {
         guard let date = QiscusCore.parseTokenExpiry(tokenExpiresAt) else { return }
         // V2 compared localized relative date strings (locale dependent); compare dates instead
         guard date.timeIntervalSinceNow < 24 * 60 * 60 else { return }
-        // a 403 "unauthorized" answer already sends .isUnauthorized (NetworkManager.refreshUserToken);
-        // other failures (network, 5xx) are retried by the next request that gets a 401/403
-        self.shared.refreshToken(onSuccess: { _ in }, onError: { error in
-            self.qiscusLogger.errorPrint("refresh expired token failed: \(error.message)")
-        })
+        // through the request coordinator: one refresh at a time with the 401/403 refreshes
+        self.requestCoordinator.refreshNow()
     }
     
     /// `token_expires_at` is ISO 8601 (with or without fractional seconds / numeric offset).

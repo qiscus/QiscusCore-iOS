@@ -902,6 +902,8 @@ extension NetworkManager {
     /// Refresh the user token with the refresh token (POST refresh_user_token). On success the
     /// new token, refresh token and expiry are saved for this QiscusCore instance.
     func refreshUserToken(userId: String, refreshToken: String, onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void) {
+        // a login (same or another user) or a logout while this runs makes the answer stale
+        let generation = self.qiscusCore?.sessionGeneration
         clientRouter.request(.refreshUserToken(userId: userId, refreshToken: refreshToken)) { (data, response, error) in
             guard let response = response as? HTTPURLResponse else {
                 onError(QError(message: error?.localizedDescription ?? "Please check your network connection."))
@@ -919,20 +921,23 @@ extension NetworkManager {
                     onError(QError(message: NetworkResponse.unableToDecode.rawValue))
                     return
                 }
-                // a late answer after logout / another user's login must not touch that session
-                guard user.id == userId else {
-                    onError(QError(message: "user changed while refreshing the token"))
+                // a late answer after logout / a new login must not touch that session
+                guard user.id == userId, core.sessionGeneration == generation else {
+                    onError(QError(message: "session changed while refreshing the token"))
                     return
                 }
                 user.token = token
                 user.refreshToken = result["refresh_token"].string ?? ""
                 user.tokenExpiresAt = result["token_expires_at"].string ?? ""
                 core.config.user = user
-                core.maxErrorCountInvalidToken = 0
+                // the 401 counter is only reset by a successful request (Router), so a server
+                // that keeps refusing the new token still ends in .isUnauthorized
                 onSuccess(true)
             case .failure(let errorMessage):
                 let message = NetworkManager.errorMessage(from: data)
-                if response.statusCode == 403 && message.lowercased() == "unauthorized" {
+                // 4xx: the refresh token is not accepted (invalid, expired, unauthorized): only
+                // a new login helps. 5xx / others are temporary and retried by the next request.
+                if (400...499).contains(response.statusCode), self.qiscusCore?.sessionGeneration == generation {
                     let delegate = self.qiscusCore?.delegate
                     DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
                 }

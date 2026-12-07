@@ -20,6 +20,15 @@ final class QiscusRequestCoordinator {
     private var waitingForConfig: [() -> Void] = []
     private var isRefreshing = false
     private var waitingForRefresh: [(retry: () -> Void, cancel: (Error) -> Void)] = []
+    /// start times of the recent refreshes (loop guard, see maxRefreshes)
+    private var recentRefreshes: [TimeInterval] = []
+    /// a refresh without waiting requests was asked (token about to expire)
+    private var refreshRequested = false
+
+    /// At most this many refreshes per `refreshWindow` seconds: a server that keeps answering
+    /// 401 after every successful refresh must end in `.isUnauthorized`, not in a loop.
+    static let maxRefreshes = 3
+    static let refreshWindow: TimeInterval = 60
 
     /// Paths that never wait for /config: /config itself.
     static let configPath = "/config"
@@ -62,13 +71,33 @@ final class QiscusRequestCoordinator {
         }
     }
 
+    /// Refresh the token now (it is about to expire) through the same single refresh, so it
+    /// never runs next to a refresh started by a 401 / 403.
+    func refreshNow() {
+        queue.async {
+            self.refreshRequested = true
+            self.startRefreshIfNeeded()
+        }
+    }
+
     /// Must run on `queue`.
     private func startRefreshIfNeeded() {
-        guard !isRefreshing, !waitingForRefresh.isEmpty else { return }
+        guard !isRefreshing, !waitingForRefresh.isEmpty || refreshRequested else { return }
+        refreshRequested = false
         guard let core = qiscusCore else {
             finishRefresh(succeeded: false)
             return
         }
+        let now = Date().timeIntervalSince1970
+        recentRefreshes = recentRefreshes.filter { now - $0 < QiscusRequestCoordinator.refreshWindow }
+        guard recentRefreshes.count < QiscusRequestCoordinator.maxRefreshes else {
+            core.qiscusLogger.errorPrint("[Router] token refreshed \(recentRefreshes.count) times in \(Int(QiscusRequestCoordinator.refreshWindow)) s and still refused: unauthorized")
+            let delegate = core.delegate
+            DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+            finishRefresh(succeeded: false)
+            return
+        }
+        recentRefreshes.append(now)
         isRefreshing = true
         core.qiscusLogger.debugPrint("[Router] start token refresh")
         core.shared.autoRefreshToken(onSuccess: { [weak self] _ in
@@ -76,11 +105,10 @@ final class QiscusRequestCoordinator {
             DispatchQueue.main.async { delegate?.onRefreshToken(event: .isSuccessAutoRefreshToken) }
             self?.queue.async { self?.finishRefresh(succeeded: true) }
         }, onError: { [weak self] error in
+            // refreshes of a core run one at a time here, so "refresh token invalid" is not a
+            // race with another refresh: the waiting requests fail (the 4xx sent .isUnauthorized)
             core.qiscusLogger.errorPrint("[Router] token refresh failed: \(error.message)")
-            // "refresh token invalid": another refresh already rotated the refresh token, the
-            // stored token is the new one, so the waiting requests are sent again (as V2)
-            let retry = error.message.lowercased() == "refresh token invalid"
-            self?.queue.async { self?.finishRefresh(succeeded: retry) }
+            self?.queue.async { self?.finishRefresh(succeeded: false) }
         })
     }
 

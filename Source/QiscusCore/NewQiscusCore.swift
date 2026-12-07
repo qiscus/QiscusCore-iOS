@@ -502,6 +502,12 @@ public class NewQiscusCore: NSObject {
     public func refreshToken(onSuccess: @escaping (Bool) -> Void, onError: @escaping (QError) -> Void ){
         guard let core = self.qiscusCore, let user = core.getUserData(),
               !user.id.isEmpty, !user.refreshToken.isEmpty else {
+            // logged in without a refresh token (e.g. logged in before refresh token was
+            // enabled): the token cannot be refreshed, only a new login helps
+            if let core = self.qiscusCore, core.hasSetupUser() {
+                let delegate = core.delegate
+                DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
+            }
             onError(QError(message: "Please force logout and setUser first"))
             return
         }

@@ -60,6 +60,11 @@ class Router<endpoint: EndPoint>: NetworkRouter {
                self.handleAuthError(core: core, route: route, status: http.statusCode, data: data, retryCount: retryCount, completion: completion) {
                 return
             }
+            // the token works again: the 401 count starts over
+            if let core = self.qiscusCore, let http = response as? HTTPURLResponse,
+               (200...299).contains(http.statusCode), core.hasSetupUser() {
+                core.maxErrorCountInvalidToken = 0
+            }
             
             // only GET is retried on a timeout: a POST may already have been applied
             // (create room, send, refresh token rotation)
