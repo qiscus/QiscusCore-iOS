@@ -13,7 +13,8 @@ typealias _roomEvent = (RoomEvent) -> Void
 typealias _roomTyping = (RoomTyping) -> Void
  
 public class RealtimeManager {
-    var qiscusCore : QiscusCore? = nil
+    // weak: the QiscusCore instance owns its RealtimeManager (see QiscusCore.realtime)
+    weak var qiscusCore : QiscusCore? = nil
    // static var shared : RealtimeManager = RealtimeManager()
    
     private var pendingSubscribeTopic : [RealtimeSubscribeEndpoint] = [RealtimeSubscribeEndpoint]()

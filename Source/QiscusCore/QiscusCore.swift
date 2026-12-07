@@ -180,10 +180,21 @@ public class QiscusCore: NSObject {
         }
     }
 
+    /// One RealtimeManager per QiscusCore instance: it owns the realtime state (pending
+    /// topics, room event / typing handlers, connection state) and is the delegate of the
+    /// realtime client, so it must not be recreated on every access.
+    private let realtimeManagerLock = NSLock()
+    private var _realtimeManager : RealtimeManager? = nil
     public var realtime : RealtimeManager{
         get {
+            realtimeManagerLock.lock()
+            defer { realtimeManagerLock.unlock() }
+            if let manager = _realtimeManager {
+                return manager
+            }
             let new = RealtimeManager()
             new.qiscusCore = self
+            _realtimeManager = new
             return new
         }
     }
