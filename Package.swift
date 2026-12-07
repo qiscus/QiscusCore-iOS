@@ -25,5 +25,17 @@ let package = Package(
 	    .product(name: "QiscusRealtime", package: "QiscusRealtime-iOS"),
 	    .product(name: "SwiftyJSON", package: "SwiftyJSON")],
 	    path: "Source"),
+        // Unit tests of the realtime transport rules and the ported V2 fixes (no network).
+        // The other files in QiscusCoreTests use Quick/Nimble from CocoaPods and are not part
+        // of this target.
+        .testTarget(
+            name: "QiscusCoreTests",
+            dependencies: [
+                "QiscusCore",
+                .product(name: "QiscusRealtime", package: "QiscusRealtime-iOS"),
+                .product(name: "SwiftyJSON", package: "SwiftyJSON")],
+            path: "QiscusCoreTests",
+            exclude: ["Info.plist", "ConfigTests.swift", "QiscusCoreTests.swift"],
+            sources: ["RealtimeTransportTests.swift"]),
     ]
 )

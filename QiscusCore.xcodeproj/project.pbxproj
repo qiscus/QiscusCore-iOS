@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0A62CD36FFF7C4BB5AE4D683 /* RealtimeEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7FECD5EA8E25CB7F554EE6 /* RealtimeEndpoint.swift */; };
 		0EE5C2AD5D67D887E18B9E55 /* QKeychainAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B3EB9365A421839252814F /* QKeychainAccess.swift */; };
 		2042F61E2F5F7FCB005972FE /* MQTTModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2042F61D2F5F7FCB005972FE /* MQTTModel.swift */; };
 		207BB4B62DE044A500712B6B /* Package.swift in Sources */ = {isa = PBXBuildFile; fileRef = 207BB4B52DE044A500712B6B /* Package.swift */; };
@@ -21,6 +22,7 @@
 		20E4BA422BBBA846009C437A /* Starscream.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 20DE56F42817DDC5008B3FDB /* Starscream.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		20E4BA432BBBA846009C437A /* MqttCocoaAsyncSocket.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 20E002AA2A13E94A00B99D7B /* MqttCocoaAsyncSocket.xcframework */; };
 		20E4BA442BBBA846009C437A /* MqttCocoaAsyncSocket.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 20E002AA2A13E94A00B99D7B /* MqttCocoaAsyncSocket.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		261F184C39105B2B32BCCB06 /* RealtimeTransportSelector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0362D70CD45836FEC0774796 /* RealtimeTransportSelector.swift */; };
 		3D1AC03E24BEB8DB0040F736 /* QiscusCore.podspec in Resources */ = {isa = PBXBuildFile; fileRef = 3D1AC03C24BEB8DA0040F736 /* QiscusCore.podspec */; };
 		3D1AC03F24BEB8DB0040F736 /* README.md in Resources */ = {isa = PBXBuildFile; fileRef = 3D1AC03D24BEB8DA0040F736 /* README.md */; };
 		3D1AC06C24BEDA6F0040F736 /* QiscusCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D1AC06624BEDA6D0040F736 /* QiscusCore.swift */; };
@@ -120,6 +122,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		0362D70CD45836FEC0774796 /* RealtimeTransportSelector.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RealtimeTransportSelector.swift; path = Source/QiscusCore/Realtime/RealtimeTransportSelector.swift; sourceTree = "<group>"; };
 		204083FAD201A4093AC9C3E3 /* QiscusRequestCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QiscusRequestCoordinator.swift; path = Source/QiscusCore/Network/Service/QiscusRequestCoordinator.swift; sourceTree = "<group>"; };
 		2042F61D2F5F7FCB005972FE /* MQTTModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MQTTModel.swift; sourceTree = "<group>"; };
 		207BB4B52DE044A500712B6B /* Package.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Package.swift; sourceTree = "<group>"; };
@@ -210,6 +213,7 @@
 		3D728919214A235E00B373A9 /* QiscusDatabase.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = QiscusDatabase.framework; sourceTree = "<group>"; };
 		3D84A2DD2164EA92008F61A5 /* ConfigTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigTests.swift; sourceTree = "<group>"; };
 		A7B3EB9365A421839252814F /* QKeychainAccess.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QKeychainAccess.swift; path = Source/QiscusCore/Util/QKeychainAccess.swift; sourceTree = "<group>"; };
+		BC7FECD5EA8E25CB7F554EE6 /* RealtimeEndpoint.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RealtimeEndpoint.swift; path = Source/QiscusCore/Network/Service/RealtimeEndpoint.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -332,6 +336,8 @@
 				15FB9768ECE74131149FDB79 /* Frameworks */,
 				A7B3EB9365A421839252814F /* QKeychainAccess.swift */,
 				204083FAD201A4093AC9C3E3 /* QiscusRequestCoordinator.swift */,
+				0362D70CD45836FEC0774796 /* RealtimeTransportSelector.swift */,
+				BC7FECD5EA8E25CB7F554EE6 /* RealtimeEndpoint.swift */,
 			);
 			sourceTree = "<group>";
 		};
@@ -606,6 +612,8 @@
 				3D1AC07124BEDA6F0040F736 /* QiscusWorkerManager.swift in Sources */,
 				0EE5C2AD5D67D887E18B9E55 /* QKeychainAccess.swift in Sources */,
 				B732096814518BC16A8DA8E7 /* QiscusRequestCoordinator.swift in Sources */,
+				261F184C39105B2B32BCCB06 /* RealtimeTransportSelector.swift in Sources */,
+				0A62CD36FFF7C4BB5AE4D683 /* RealtimeEndpoint.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

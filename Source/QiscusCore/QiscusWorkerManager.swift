@@ -44,6 +44,16 @@ public class QiscusWorkerManager {
         }
     }
     
+    /// Runs the /sync used by the 30s heartbeat right away. Called when Phoenix joins
+    /// the user channel or asks for a resync, so nothing missed while it was down is lost.
+    func resyncNow() {
+        DispatchQueue.global(qos: .background).async {
+            if self.qiscusCore?.hasSetupUser() == true && self.qiscusCore?.enableSync == true {
+                self.synchronize()
+            }
+        }
+    }
+
     func resumeSyncEvent() {
         // MARK : Improve realtime state acurate disconnected
         if self.qiscusCore?.isLogined ?? false {

@@ -37,6 +37,8 @@ internal enum APIClient {
     case refreshUserToken(userId : String, refreshToken: String)
     case logout(userId : String, token : String)
     case myMQTT //
+    case realtimeToken
+    case realtimeRoomToken(roomId: String)
 }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       
 extension APIClient : EndPoint {
@@ -78,12 +80,16 @@ extension APIClient : EndPoint {
         case .myMQTT:
             //dummy base url need to update
             return "/mqtt_config"
+        case .realtimeToken:
+            return RealtimeAPI.tokenPath
+        case .realtimeRoomToken( _):
+            return RealtimeAPI.roomTokenPath
         }
     }
     
     var httpMethod: HTTPMethod {
         switch self {
-        case .sync, .syncEvent, .unread, .myProfile, .appConfig, .myMQTT:
+        case .sync, .syncEvent, .unread, .myProfile, .appConfig, .myMQTT, .realtimeToken, .realtimeRoomToken:
             return .get
         case .search, .registerDeviceToken, .removeDeviceToken, .loginRegister, .loginRegisterJWT, .upload, .nonce, .eventReport, .refreshUserToken, .logout:
             return .post
@@ -206,6 +212,13 @@ extension APIClient : EndPoint {
             return .requestParameters(bodyParameters: param, bodyEncoding: .jsonEncoding, urlParameters: nil)
         case .myMQTT :
                return .requestParameters(bodyParameters: nil, bodyEncoding: .jsonUrlEncoding, urlParameters: nil)
+        case .realtimeToken :
+            return .requestParameters(bodyParameters: nil, bodyEncoding: .jsonUrlEncoding, urlParameters: nil)
+        case .realtimeRoomToken(let roomId) :
+            let param = [
+                RealtimeAPI.roomIdQueryKey    : roomId
+                ] as [String : Any]
+            return .requestParameters(bodyParameters: nil, bodyEncoding: .jsonUrlEncoding, urlParameters: param)
         }
     }
 }

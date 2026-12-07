@@ -35,6 +35,38 @@ public class QiscusCore: NSObject {
     public var enableEventReport : Bool = false
     public var enableRealtime : Bool = true
     public var defaultUserMqtt: String = ""
+    /// Realtime fields of /config. They are written from the /config callback (main queue)
+    /// and read from the realtime threads, so they live behind `realtimeConfigLock` and are
+    /// always replaced together (see applyRealtimeConfig).
+    struct RealtimeConfigState {
+        /// Realtime transport from /config (mqtt | both | phoenix). Default mqtt.
+        var transport : QiscusRealtimeTransportMode = .mqtt
+        /// Phoenix websocket url from /config (valid wss:// only, otherwise empty).
+        var url : String = ""
+        /// True once /config answered (first load or a reload): until then `transport` is
+        /// only the mqtt default.
+        var fromServer : Bool = false
+    }
+    private let realtimeConfigLock = NSLock()
+    private var realtimeConfigStorage = RealtimeConfigState()
+    /// Consistent copy of the realtime fields of /config. Thread safe. Read it once when more
+    /// than one field is needed, so they all come from the same /config answer.
+    var realtimeConfig : RealtimeConfigState {
+        realtimeConfigLock.lock()
+        defer { realtimeConfigLock.unlock() }
+        return realtimeConfigStorage
+    }
+
+    /// Effective realtime switch. `enableRealtime` keeps the server value (it is what the
+    /// MQTT broker follows); only a "phoenix" app, for which the server forces
+    /// enable_realtime=false, is realtime when its Phoenix url is valid.
+    var isRealtimeEnabled : Bool {
+        let config = self.realtimeConfig
+        return RealtimeTransportSelector.isRealtimeEnabled(serverEnableRealtime: self.enableRealtime,
+                                                           configured: config.transport,
+                                                           url: config.url)
+    }
+
     /// From /config: `auto_refresh_token` (default true) and `enable_refresh_token` (default false)
     public var enableAutoRefreshToken : Bool = true
     public var enableRefreshToken : Bool = false
@@ -285,9 +317,13 @@ public class QiscusCore: NSObject {
                     if reachable.isReachable {
                         
                         DispatchQueue.main.asyncAfter(deadline: .now()+3, execute: {
-                            if self.hasSetupUser() && self.config.isConnectedMqtt == false {
+                            if self.hasSetupUser() && self.config.isConnectedMqtt == false && self.isRealtimeEnabled == true {
                                //connection internet = true
-                                if let user = self.getProfile() {
+                                if let user = self.getProfile(), self.realtime.canReconnectWithoutNewMQTTClient {
+                                    // Phoenix modes: Phoenix reconnects by itself and a connected MQTT
+                                    // client (both) must not be replaced by retryConnect's setup
+                                    self.realtime.connect(username: user.id, password: user.token)
+                                } else if let user = self.getProfile() {
                                    // connect qiscus realtime server
                                    self.retryConnect { (success) in
                                        if success == true{
@@ -463,6 +499,64 @@ public class QiscusCore: NSObject {
         }
     }
     
+    /// Keeps only the realtime transport fields of /config. Shared by the first
+    /// config load and the reload triggered by a Phoenix `transport_changed`.
+    func applyRealtimeConfig(_ appConfig: AppConfigModel) {
+        let state = RealtimeConfigState(transport: appConfig.realtimeTransport,
+                                        url: appConfig.realtimeURL,
+                                        fromServer: true)
+        realtimeConfigLock.lock()
+        realtimeConfigStorage = state
+        realtimeConfigLock.unlock()
+    }
+
+    /// Broker part of /config, applied again on a reload: a transport change flips
+    /// enable_realtime and the broker (an app on "phoenix" gets broker_url
+    /// "realtime-disabled.invalid" and an empty broker_lb_url, an app moving to "both"
+    /// gets its real broker back). Same rules as the first load in getAppConfig().
+    func applyBrokerConfig(_ appConfig: AppConfigModel) {
+        self.enableRealtime = appConfig.enableRealtime
+        guard let oldConfig = config.server else { return }
+        var newBrokerLBURL : String? = oldConfig.brokerLBUrl
+        var newBrokerURL : String? = oldConfig.realtimeURL
+        if appConfig.brokerLBURL != "" {
+            if let brokerLB = oldConfig.brokerLBUrl, brokerLB.range(of: appConfig.brokerLBURL) == nil {
+                newBrokerLBURL = appConfig.brokerLBURL
+            }
+        }
+        if appConfig.brokerURL != "" {
+            if let brokerURL = oldConfig.realtimeURL, brokerURL.range(of: appConfig.brokerURL) == nil {
+                newBrokerURL = appConfig.brokerURL
+            }
+        }
+        if newBrokerLBURL != oldConfig.brokerLBUrl || newBrokerURL != oldConfig.realtimeURL {
+            config.server = QiscusServer(url: oldConfig.url, realtimeURL: newBrokerURL, realtimePort: 1885, brokerLBUrl: newBrokerLBURL)
+        }
+    }
+
+    /// Reloads /config and re-selects the realtime transport. One attempt; called only through
+    /// RealtimeManager.requestConfigReload (throttle + retries). Keeps the current config and
+    /// connections when the request fails, and also when the answer has no known
+    /// realtime_transport ("unknown" from an sdk-api pod without its route table, or missing):
+    /// that answer is reported as a failed attempt, so the caller's retry / throttle asks again.
+    func reloadRealtimeConfig(completion: ((Bool) -> Void)? = nil) {
+        network.getAppConfig(onSuccess: { (appConfig) in
+            guard RealtimeTransportSelector.reloadAppliesConfig(transportKnown: appConfig.realtimeTransportKnown) else {
+                self.qiscusLogger.errorPrint("reload config for realtime transport ignored, realtime_transport is unknown or missing")
+                completion?(false)
+                return
+            }
+            self.applyBrokerConfig(appConfig)
+            self.applyRealtimeConfig(appConfig)
+            // the switch may report a connection state: same queue as the MQTT callbacks
+            DispatchQueue.main.async { self.realtime.configReloaded() }
+            completion?(true)
+        }, onError: { (error) in
+            self.qiscusLogger.errorPrint("failed to reload config for realtime transport, \(error.message)")
+            completion?(false)
+        })
+    }
+    
     //getAppConfig
     private func getAppConfig(){
         network.getAppConfig(onSuccess: { (appConfig) in
@@ -472,6 +566,7 @@ public class QiscusCore: NSObject {
             self.enableSyncEvent = appConfig.enableSyncEvent
             self.enableAutoRefreshToken = appConfig.autoRefreshToken
             self.enableRefreshToken = appConfig.enableRefreshToken
+            self.applyRealtimeConfig(appConfig)
             self.requestCoordinator.configDidLoad()
 
             
@@ -539,6 +634,10 @@ public class QiscusCore: NSObject {
             if self.hasSetupUser() {
                 self.checkExpiredToken()
             }
+            
+            // switch transport when connect() already ran before the config arrived
+            // (main queue: the switch may report a connection state, like the MQTT callbacks)
+            DispatchQueue.main.async { self.realtime.configReloaded() }
             
             self.eventdelegate?.onDebugEvent("InitQiscus-getAppConfig()", message: "finish load getAppConfig \(QiscusLogger.getDateTime())")
         }) { (error) in
@@ -894,6 +993,9 @@ public class QiscusCore: NSObject {
         commentRouter.cancel()
         userRouter.cancel()
         
+        // before the offline publish: stops every reconnect path (a failed offline publish
+        // would otherwise reconnect MQTT / Phoenix right before the disconnect below)
+        self.realtime.resetForLogout()
         self.shared.publishOnlinePresence(isOnline: false)
         
         // clear room and comment

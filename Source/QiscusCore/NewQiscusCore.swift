@@ -510,6 +510,8 @@ public class NewQiscusCore: NSObject {
             DispatchQueue.main.async {
                 core.realtime.unsubcribeCommentUpdateComemntNotification(token: oldToken)
                 core.realtime.subcribeCommentUpdateComemntNotification()
+                // phoenix / both: user:me is bound to the old token, rebuild the Phoenix client
+                core.realtime.userTokenChanged()
             }
             core.worker.syncAfterTokenRefresh()
             onSuccess(success)
