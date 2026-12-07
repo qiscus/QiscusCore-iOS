@@ -71,6 +71,10 @@ class QMessageStorage : QiscusStorage {
                 if comment.status.intValue <= r.status.intValue && comment.status != .deleted {
                     
                     if comment.status == .failed {
+                        if r.status == .failed {
+                            // persist failed too, otherwise the pending worker (reads DB) resends it forever
+                            save(comment)
+                        }
                          onUpdate(comment)
                     }else{
                         // update
@@ -106,6 +110,10 @@ class QMessageStorage : QiscusStorage {
                     if comment.status.intValue <= r.status.intValue && comment.status != .deleted {
                         
                         if comment.status == .failed {
+                            if r.status == .failed {
+                                // persist failed too, otherwise the pending worker (reads DB) resends it forever
+                                save(comment)
+                            }
                              onUpdate(comment)
                         }else{
                             // update

@@ -118,9 +118,12 @@ public class QiscusWorkerManager {
                     }else{
                         id = latestComment
                     }
+                }else if let latest = latestComment, !latest.isEmpty, (id ?? "").isEmpty {
+                    // no syncId yet: continue from the last comment id
+                    id = latest
                 }
                 
-                self.qiscusCore?.synchronize(lastMessageId: id!, onSuccess: { (comments) in
+                self.qiscusCore?.synchronize(lastMessageId: id ?? "", onSuccess: { (comments) in
                     self.syncEvent()
                     if let c = comments.first {
                         self.qiscusCore?.config.syncId = c.id
@@ -161,9 +164,12 @@ public class QiscusWorkerManager {
             }else{
                 id = latestComment
             }
+        }else if let latest = latestComment, !latest.isEmpty, (id ?? "").isEmpty {
+            // no syncId yet: continue from the last comment id
+            id = latest
         }
 
-        self.qiscusCore?.synchronize(lastMessageId: id!, onSuccess: { (comments) in
+        self.qiscusCore?.synchronize(lastMessageId: id ?? "", onSuccess: { (comments) in
             self.syncEvent()
             if let c = comments.first {
                 self.qiscusCore?.config.syncId = c.id
@@ -185,6 +191,11 @@ public class QiscusWorkerManager {
     
     private func sendPendingMessage(){
         guard let comments = self.qiscusCore?.database.message.find(status: .pending) else { return }
+        
+        if comments.count >= 1 {
+            self.synchronize()
+        }
+        
         // send oldest pending message first (DB fetch order is not guaranteed)
         comments.sorted(by: { $0.unixTimestamp < $1.unixTimestamp }).forEach { (c) in
             // validation comment prevent id

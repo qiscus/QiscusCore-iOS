@@ -330,6 +330,10 @@ public class QMessageDB {
         for c in myCommentBefore {
             // update comment
             if c.status.intValue < comment.status.intValue {
+                // pending/failed were never delivered, keep their status
+                if c.status == .pending || c.status == .failed {
+                    continue
+                }
                 c.status = .read
                 self.qiscusCore?.database.message.save([c])
             }

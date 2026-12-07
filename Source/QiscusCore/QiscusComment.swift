@@ -10,6 +10,18 @@ import Foundation
 
 // MARK: Comment Management
 extension NewQiscusCore {
+    
+    /// Send errors the server answered (HTTP error with JSON body, undecodable
+    /// body, validation) fail again on resend, so the message becomes failed.
+    /// Anything else (no response: offline, timeout) stays pending.
+    private func isPermanentSendError(_ error: String?) -> Bool {
+        guard let error = error else { return false }
+        return error.contains("Validation error")
+            || error.contains("Response not JSON or undefined")
+            || error.contains("failed send message")
+            || error.hasPrefix("json:")
+    }
+    
     /// Update Message
     ///
     /// - Parameters:
@@ -118,12 +130,6 @@ extension NewQiscusCore {
         // send message to server
         self.qiscusCore?.network.postComment(roomId: comment.chatRoomId, type: comment.type, message: comment.message, payload: comment.payload, extras: comment.extras, uniqueTempId: comment.uniqueId) { (result, error) in
             
-            if error != nil {
-                //save in local comment pending
-                _comment.status = .pending
-                self.qiscusCore?.database.message.save([_comment])
-            }
-            
             if let commentResult = result {
                 // save in local
                 commentResult.status = .sent
@@ -138,21 +144,17 @@ extension NewQiscusCore {
                 //comment.onChange(commentResult) // view data binding
                 onSuccess(commentResult)
             }else {
-                if let comment = self.qiscusCore?.database.message.find(uniqueId: comment.uniqueId){
-                    if comment.status == .failed{
-                        onError(QError.init(message: error ?? "Failed to send message"))
-                    }else{
-                        let _pending = _comment
-                        _pending.status  = .pending
-                        self.qiscusCore?.database.message.save([_pending])
-                        onError(QError.init(message: error ?? "Pending to send message"))
-                    }
-                }else if error?.contains("failed send message") == true{
+                if error?.contains("comment already exist") == true {
+                    // server already has this message; the network layer marked it sent
+                    onError(QError.init(message: error ?? "Message already sent"))
+                }else if self.isPermanentSendError(error) {
+                    // resending would fail again: keep it failed so the pending worker skips it
                     let _failed = _comment
                     _failed.status  = .failed
                     self.qiscusCore?.database.message.save([_failed])
                     onError(QError.init(message: error ?? "Failed to send message"))
                 }else{
+                    // no server answer (offline, timeout): keep pending, the worker resends it
                     let _pending = _comment
                     _pending.status  = .pending
                     self.qiscusCore?.database.message.save([_pending])
@@ -219,12 +221,6 @@ extension NewQiscusCore {
         // send message to server
         self.qiscusCore?.network.postComment(roomId: message.chatRoomId, type: message.type, message: message.message, payload: message.payload, extras: message.extras, uniqueTempId: message.uniqueId) { (result, error) in
             
-            if error != nil {
-                //save in local comment pending
-                _comment.status = .pending
-                self.qiscusCore?.database.message.save([_comment])
-            }
-            
             if let commentResult = result {
                 // save in local
                 commentResult.status = .sent
@@ -239,21 +235,17 @@ extension NewQiscusCore {
                 //comment.onChange(commentResult) // view data binding
                 onSuccess(commentResult)
             }else {
-                if let comment = self.qiscusCore?.database.message.find(uniqueId: message.uniqueId){
-                    if comment.status == .failed{
-                        onError(QError.init(message: error ?? "Failed to send message"))
-                    }else{
-                        let _pending = _comment
-                        _pending.status  = .pending
-                        self.qiscusCore?.database.message.save([_pending])
-                        onError(QError.init(message: error ?? "Pending to send message"))
-                    }
-                }else if error?.contains("failed send message") == true{
+                if error?.contains("comment already exist") == true {
+                    // server already has this message; the network layer marked it sent
+                    onError(QError.init(message: error ?? "Message already sent"))
+                }else if self.isPermanentSendError(error) {
+                    // resending would fail again: keep it failed so the pending worker skips it
                     let _failed = _comment
                     _failed.status  = .failed
                     self.qiscusCore?.database.message.save([_failed])
                     onError(QError.init(message: error ?? "Failed to send message"))
                 }else{
+                    // no server answer (offline, timeout): keep pending, the worker resends it
                     let _pending = _comment
                     _pending.status  = .pending
                     self.qiscusCore?.database.message.save([_pending])
