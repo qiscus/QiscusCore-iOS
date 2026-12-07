@@ -186,12 +186,13 @@ public class RealtimeManager {
         guard let core = qiscusCore, wantsRealtimeConnection else { return }
         // only a client that gave up (fast retries used up / waiting for the slow retry); one
         // that is still retrying or connecting keeps its own retry (no second client)
+        // `both`: the presence heartbeat retries the MQTT companion once its retries are used up
+        // (retryMQTTCompanionIfDue), so its counter is left alone here
+        guard currentCapabilities.connectsMQTT, !currentCapabilities.connectsPhoenix else { return }
         let gaveUp = !RealtimeManagerRules.mayReconnectMQTT(attempts: core.reconnectCounter)
             || locked({ slowMQTTRetryScheduled })
         core.reconnectCounter = 0
-        // `both`: the presence heartbeat retries the MQTT companion (retryMQTTCompanionIfDue)
-        guard gaveUp, currentCapabilities.connectsMQTT, !currentCapabilities.connectsPhoenix,
-              core.enableRealtime, core.config.isEnableDisableRealtimeManually == true,
+        guard gaveUp, core.enableRealtime, core.config.isEnableDisableRealtimeManually == true,
               let c = core.client, mqttSync({ c.isConnect }) == false else { return }
         retryMQTTNow()
     }
@@ -212,6 +213,8 @@ public class RealtimeManager {
                   self.currentCapabilities.connectsMQTT, !self.currentCapabilities.connectsPhoenix,
                   core.enableRealtime, core.config.isEnableDisableRealtimeManually == true else { return }
             if let c = core.client, self.mqttSync({ c.isConnect }) { return }
+            // a fast retry chain runs again (foreground / connect reset the counter)
+            guard !RealtimeManagerRules.mayReconnectMQTT(attempts: core.reconnectCounter) else { return }
             // one retry: the counter stays used up, so a failure schedules the next slow retry
             // (an MQTT connect resets the counter)
             self.retryMQTTNow()

@@ -930,6 +930,7 @@ extension NetworkManager {
                 user.refreshToken = result["refresh_token"].string ?? ""
                 user.tokenExpiresAt = result["token_expires_at"].string ?? ""
                 core.config.user = user
+                core.rearmUnauthorized()
                 // the 401 counter is only reset by a successful request (Router), so a server
                 // that keeps refusing the new token still ends in .isUnauthorized
                 onSuccess(true)

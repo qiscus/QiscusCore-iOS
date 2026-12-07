@@ -104,6 +104,12 @@ public class QiscusCore: NSObject {
         let delegate = self.delegate
         DispatchQueue.main.async { delegate?.onRefreshToken(event: .isUnauthorized) }
     }
+    /// A refresh worked: a later unauthorized of this session is reported again.
+    func rearmUnauthorized() {
+        invalidTokenLock.lock()
+        lastUnauthorizedGeneration = -1
+        invalidTokenLock.unlock()
+    }
     func bumpSessionGeneration() {
         invalidTokenLock.lock()
         _sessionGeneration += 1
@@ -582,12 +588,17 @@ public class QiscusCore: NSObject {
     /// Returns false when the remembered transport was kept.
     @discardableResult
     func applyFirstLoadRealtimeConfig(_ appConfig: AppConfigModel) -> Bool {
-        if !appConfig.realtimeTransportKnown && self.config.storedRealtimeTransport != nil {
+        if keepsRememberedRealtime(appConfig) {
             self.qiscusLogger.errorPrint("/config realtime_transport is unknown, keep the remembered transport")
             return false
         }
         self.applyRealtimeConfig(appConfig)
         return true
+    }
+
+    /// True when the answer has no known realtime_transport and this app id has a remembered one.
+    func keepsRememberedRealtime(_ appConfig: AppConfigModel) -> Bool {
+        return !appConfig.realtimeTransportKnown && self.config.storedRealtimeTransport != nil
     }
 
     /// Until /config answers, the transport is the one this app id had last time (mqtt when
@@ -635,8 +646,11 @@ public class QiscusCore: NSObject {
         configRetryInFlight = true
         network.getAppConfig(onSuccess: { (appConfig) in
             self.configRetryInFlight = false
-            self.configRetryAttempt = 0
             self.applyRecoveredAppConfig(appConfig)
+            // the backoff only starts over once nothing is missing any more
+            if !self.needsConfigRetry {
+                self.configRetryAttempt = 0
+            }
         }, onError: { (error) in
             self.configRetryInFlight = false
             self.qiscusLogger.errorPrint("retry /config failed, \(error.message)")
@@ -647,6 +661,7 @@ public class QiscusCore: NSObject {
     /// A late first /config answer: same fields as getAppConfig(), on the timers and realtime
     /// client the failed load already started.
     private func applyRecoveredAppConfig(_ appConfig: AppConfigModel) {
+        let firstWholeAnswer = !self.appConfigLoaded
         self.enableEventReport = appConfig.enableEventReport
         self.enableSync = appConfig.enableSync
         self.enableSyncEvent = appConfig.enableSyncEvent
@@ -657,12 +672,19 @@ public class QiscusCore: NSObject {
            let url = URL(string: appConfig.baseURL) {
             self.config.server = QiscusServer(url: url, realtimeURL: oldConfig.realtimeURL, realtimePort: 1885, brokerLBUrl: oldConfig.brokerLBUrl)
         }
-        self.applyBrokerConfig(appConfig)
+        if !self.keepsRememberedRealtime(appConfig) {
+            self.applyBrokerConfig(appConfig)
+        }
         self.appConfigLoaded = true
         if !self.applyFirstLoadRealtimeConfig(appConfig) {
             self.scheduleConfigRetry()
         }
-        if self.hasSetupUser() {
+        // realtime is on now but the failed load made no MQTT client (it was off then)
+        if self.enableRealtime && self.client == nil, let appID = self.config.appID {
+            self.realtime.setup(appName: appID)
+        }
+        // once: a retry that only looks for the realtime transport does not refresh again
+        if firstWholeAnswer && self.hasSetupUser() {
             self.checkExpiredToken()
         }
         DispatchQueue.main.async { self.realtime.configReloaded() }
@@ -718,8 +740,14 @@ public class QiscusCore: NSObject {
     //getAppConfig
     private func getAppConfig(){
         network.getAppConfig(onSuccess: { (appConfig) in
+            // an "unknown" realtime_transport keeps the remembered transport; its
+            // enable_realtime / broker (disabled ones from a pod without its route table) are
+            // not applied either, like a reload (RealtimeTransportSelector.reloadAppliesConfig)
+            let keepsRealtime = self.keepsRememberedRealtime(appConfig)
             self.enableEventReport = appConfig.enableEventReport
-            self.enableRealtime = appConfig.enableRealtime
+            if !keepsRealtime {
+                self.enableRealtime = appConfig.enableRealtime
+            }
             self.enableSync = appConfig.enableSync
             self.enableSyncEvent = appConfig.enableSyncEvent
             self.enableAutoRefreshToken = appConfig.autoRefreshToken
@@ -749,7 +777,7 @@ public class QiscusCore: NSObject {
                 }
                 
                 //check for LBURL
-                if appConfig.brokerLBURL != "" {
+                if appConfig.brokerLBURL != "" && !keepsRealtime {
                     if let brokerLB = oldConfig.brokerLBUrl{
                         if brokerLB.range(of: appConfig.brokerLBURL) == nil {
                             //using new brokerLBURL
@@ -759,7 +787,7 @@ public class QiscusCore: NSObject {
                 }
                 
                 //check for brokerURL
-                if appConfig.brokerURL != "" {
+                if appConfig.brokerURL != "" && !keepsRealtime {
                     if let brokerURL = oldConfig.realtimeURL{
                         if brokerURL.range(of: appConfig.brokerURL) == nil {
                             //using new realtimeURL or brokerURL
@@ -771,7 +799,7 @@ public class QiscusCore: NSObject {
                 
                 self.config.server = QiscusServer(url: newBaseUrl, realtimeURL: newBrokerURL, realtimePort: 1885, brokerLBUrl: newBrokerLBURL)
                 
-                if appConfig.enableRealtime == true {
+                if self.enableRealtime == true {
                     if let appID = self.config.appID {
                         self.realtime.setup(appName: appID)
                     }
