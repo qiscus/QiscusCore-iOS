@@ -306,4 +306,24 @@ class RequestSessionTests: XCTestCase {
 
         XCTAssertEqual(sent(RequestSessionTests.profilePath).map { $0.token }, ["token-a"])
     }
+    /// A message send held for /config whose user logged out is dropped (not kept pending to
+    /// be resent later as the next user).
+    func testAMessageOfAnEndedSessionIsDroppedNotKeptPending() {
+        let core = makeCore(token: "token-a")
+        let answered = expectation(description: "send answered")
+        core.network.postComment(roomId: "1", message: "hi", uniqueTempId: "unit-\(UUID().uuidString)") { result, _, failure in
+            XCTAssertNil(result)
+            XCTAssertEqual(failure, .sessionEnded)
+            answered.fulfill()
+        }
+        var userB = QAccount()
+        userB.id = "user-b"
+        userB.token = "token-b"
+        core.config.user = userB
+        core.bumpSessionGeneration()
+        core.requestCoordinator.configDidLoad()
+        wait(for: [answered], timeout: 5)
+
+        XCTAssertTrue(sent("/post_comment").isEmpty)
+    }
 }

@@ -38,6 +38,23 @@ struct QiscusRequestSession {
     static let tokenHeader = "QISCUS-SDK-TOKEN"
     static let userIdHeader = "QISCUS-SDK-USER-ID"
 
+    /// `Router.sessionEndedError()`: callers that save or resend (message send) drop the request.
+    static let endedErrorDomain = "com.qiscus.router"
+    static let endedErrorCode = 4011
+
+    static func isSessionEndedError(_ error: Error?) -> Bool {
+        guard let error = error as NSError? else { return false }
+        return error.domain == endedErrorDomain && error.code == endedErrorCode
+    }
+
+    /// The login calls start a session: a JWT login (nonce, verify identity token) is made
+    /// while the previous user is still stored and must not fail when that user is cleared.
+    static let notBoundToASession: Set<String> = [
+        APIClient.loginRegister(user: "", password: "", username: nil, avatarUrl: nil, extras: nil).path,
+        APIClient.loginRegisterJWT(identityToken: "").path,
+        APIClient.nonce.path,
+    ]
+
     /// Paths still sent when the session of the request ended before it went out: the calls
     /// that finish a logout (removeDeviceToken() right before clearUser(), the logout call).
     /// Every other request of an ended session fails with `Router.sessionEndedError()`.
@@ -95,10 +112,11 @@ class Router<endpoint: EndPoint>: NetworkRouter {
         // is not sent: most answers are saved into the next session (profile, rooms, messages).
         // Only the calls that finish a logout (QiscusRequestSession.sentAfterTheSessionEnded)
         // still go out, with the headers of the user who made them. Requests made without a
-        // user (/config, nonce) are not bound to a session.
+        // user, /config and the login calls are not bound to a session.
         if let core = self.qiscusCore, let requestSession = requestSession,
            !requestSession.token.isEmpty,
            route.path != QiscusRequestCoordinator.configPath,
+           !QiscusRequestSession.notBoundToASession.contains(route.path),
            !QiscusRequestSession.sentAfterTheSessionEnded.contains(route.path),
            core.sessionGeneration != requestSession.generation {
             core.qiscusLogger.debugPrint("[Router] \(route.path) not sent: the session it was made in ended")
@@ -221,7 +239,7 @@ class Router<endpoint: EndPoint>: NetworkRouter {
     /// A request whose session ended (clearUser, another login) before it was sent: held for
     /// /config, retried after a timeout, or waiting for a token refresh.
     static func sessionEndedError() -> NSError {
-        return NSError(domain: "com.qiscus.router", code: 401, userInfo: [
+        return NSError(domain: QiscusRequestSession.endedErrorDomain, code: QiscusRequestSession.endedErrorCode, userInfo: [
             NSLocalizedDescriptionKey: "The user session ended before the request was sent. Request cancelled."
         ])
     }

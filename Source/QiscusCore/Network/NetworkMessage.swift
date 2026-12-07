@@ -113,8 +113,10 @@ extension NetworkManager {
     func postComment(roomId: String, type: String = "text", message: String, payload: [String:Any]? = nil, extras: [String:Any]? = nil, uniqueTempId: String = "", completion: @escaping(QMessage?, String?, SendFailureKind?) -> Void) {
         commentRouter.request(.postComment(topicId: roomId, type: type, message: message, payload: payload, extras: extras, uniqueTempId: uniqueTempId)) { (data, response, error) in
             guard let response = response as? HTTPURLResponse else {
-                // no answer (offline, timeout): sent again later
-                completion(nil, error?.localizedDescription ?? "Please check your network connection.", .transient)
+                // no answer (offline, timeout): sent again later. Not sent because the user's
+                // session ended first: dropped (it must not be resent as the next user).
+                let kind: SendFailureKind = QiscusRequestSession.isSessionEndedError(error) ? .sessionEnded : .transient
+                completion(nil, error?.localizedDescription ?? "Please check your network connection.", kind)
                 return
             }
             switch self.handleNetworkResponse(response) {
@@ -170,6 +172,8 @@ extension NetworkManager {
             self.qiscusCore?.shared.getRoom(withID: roomId, onSuccess: { (roomModel, comment) in
             }, onError: { (error) in
             })
+        case .sessionEnded:
+            return
         case .transient, .permanent:
             guard comment.status.intValue < QMessageStatus.sent.intValue else { return }
             let updated = comment

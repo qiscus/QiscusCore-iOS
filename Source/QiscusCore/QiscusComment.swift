@@ -136,6 +136,12 @@ extension NewQiscusCore {
                 //comment.onChange(commentResult) // view data binding
                 onSuccess(commentResult)
             }else {
+                if failure == .sessionEnded {
+                    // the user who sent it is logged out: nothing is saved into the next session
+                    self.qiscusCore?.sendTracker.end(_comment.uniqueId, transientFailure: false)
+                    onError(QError.init(message: error ?? "The user session ended before the message was sent"))
+                    return
+                }
                 let stored = self.qiscusCore?.database.message.find(uniqueId: _comment.uniqueId)?.status
                 let delivered = stored.map { $0.intValue >= QMessageStatus.sent.intValue } ?? false
                 let stillPending = failure != .alreadySent && failure != .permanent && !delivered
@@ -239,6 +245,12 @@ extension NewQiscusCore {
                 //comment.onChange(commentResult) // view data binding
                 onSuccess(commentResult)
             }else {
+                if failure == .sessionEnded {
+                    // the user who sent it is logged out: nothing is saved into the next session
+                    self.qiscusCore?.sendTracker.end(_comment.uniqueId, transientFailure: false)
+                    onError(QError.init(message: error ?? "The user session ended before the message was sent"))
+                    return
+                }
                 let stored = self.qiscusCore?.database.message.find(uniqueId: _comment.uniqueId)?.status
                 let delivered = stored.map { $0.intValue >= QMessageStatus.sent.intValue } ?? false
                 let stillPending = failure != .alreadySent && failure != .permanent && !delivered

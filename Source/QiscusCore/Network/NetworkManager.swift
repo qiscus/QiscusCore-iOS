@@ -28,6 +28,9 @@ enum SendFailureKind {
     case permanent
     /// the server already has this message ("comment already exist"): it is sent
     case alreadySent
+    /// not sent: the session it was sent in ended first (clearUser, another login). It
+    /// belongs to the previous user: not saved, not sent again.
+    case sessionEnded
 }
 
 enum Result<String>{
