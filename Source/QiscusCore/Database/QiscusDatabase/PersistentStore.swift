@@ -121,65 +121,79 @@ class PresistentStore {
 //    }
 //
     // MARK: Core Data Saving support
-    func saveContext () {
-        // persistentContainer.performBackgroundTask { (_context) in
-            context.perform {
-                do {
-                    if self.context.hasChanges {
-                        try self.context.save()
-                    }else {
-                        // QiscusLogger.debugPrint("no changes db")
+    func saveContext() {
+        let context = self.context
+        let logger = qiscusCore?.qiscusLogger
+        context.perform {
+            guard context.hasChanges else {
+                return
+            }
+            
+            do {
+                // Process pending changes
+                context.processPendingChanges()
+                
+                try context.save()
+                
+            } catch let error as NSError {
+                logger?.errorPrint("Save error: \(error)")
+                logger?.errorPrint("Error domain: \(error.domain)")
+                logger?.errorPrint("Error code: \(error.code)")
+                
+                // Rollback
+                context.rollback()
+                
+                // Log detailed errors
+                if let detailedErrors = error.userInfo[NSDetailedErrorsKey] as? [NSError] {
+                    for detailError in detailedErrors {
+                        logger?.errorPrint("Detailed error: \(detailError)")
                     }
-                } catch {
-                    let saveError = error as NSError
-                    print("Unable to Save Changes of Managed Object Context")
-                    print("\(saveError), \(saveError.localizedDescription)")
                 }
             }
-        // }
+        }
     }
     
     func clear() {
-        do {
-            // Make sure there are no pending changes in the context
-            if context.hasChanges {
-                context.reset()
-            }
-
-            if #available(iOS 10.0, *) {
-                for entity in persistentContainer.managedObjectModel.entities {
-                    guard let name = entity.name else { continue }
-
-                    let fetch = NSFetchRequest<NSFetchRequestResult>(entityName: name)
-                    let request = NSBatchDeleteRequest(fetchRequest: fetch)
-                    request.resultType = .resultTypeObjectIDs
-
-                    let result = try context.execute(request) as? NSBatchDeleteResult
-                    if let objectIDs = result?.result as? [NSManagedObjectID] {
-                        let changes = [NSDeletedObjectsKey: objectIDs]
-                        // Merge so the context stays consistent with the store
-                        NSManagedObjectContext.mergeChanges(
-                            fromRemoteContextSave: changes,
-                            into: [context]
-                        )
-                    }
+        guard #available(iOS 10.0, *) else { return }
+        let container = persistentContainer
+        let logger = qiscusCore?.qiscusLogger
+        let backgroundContext = container.newBackgroundContext()
+        backgroundContext.perform {
+            do {
+                // 1. Fetch and delete all Room
+                let roomFetch: NSFetchRequest<Room> = Room.fetchRequest()
+                let rooms = try backgroundContext.fetch(roomFetch)
+                for room in rooms {
+                    backgroundContext.delete(room)
                 }
-            } else {
-                // Fallback iOS < 10: manual fetch + delete
-                let context = self.context
-                for entity in context.persistentStoreCoordinator?.managedObjectModel.entities ?? [] {
-                    guard let name = entity.name else { continue }
-                    let fetch = NSFetchRequest<NSFetchRequestResult>(entityName: name)
-                    let objects = try context.fetch(fetch) as? [NSManagedObject] ?? []
-                    for obj in objects {
-                        context.delete(obj)
-                    }
+                
+                // 2. Fetch and delete all Participant
+                let participantFetch: NSFetchRequest<Participant> = Participant.fetchRequest()
+                let participants = try backgroundContext.fetch(participantFetch)
+                for participant in participants {
+                    backgroundContext.delete(participant)
                 }
-                try context.save()
+                
+                // 3. Fetch and delete remaining Message
+                let messageFetch: NSFetchRequest<Message> = Message.fetchRequest()
+                let messages = try backgroundContext.fetch(messageFetch)
+                for message in messages {
+                    backgroundContext.delete(message)
+                }
+                
+                // 4. Save
+                try backgroundContext.save()
+                
+                // 5. Refresh view context
+                DispatchQueue.main.async {
+                    container.viewContext.refreshAllObjects()
+                    logger?.debugPrint("All data cleared successfully")
+                }
+                
+            } catch {
+                logger?.errorPrint("Failed to clear data: \(error)")
+                backgroundContext.rollback()
             }
-        } catch {
-            let saveError = error as NSError
-            qiscusCore?.qiscusLogger.errorPrint("Unable to clear DB: \(saveError), \(saveError.localizedDescription)")
         }
     }
 }
