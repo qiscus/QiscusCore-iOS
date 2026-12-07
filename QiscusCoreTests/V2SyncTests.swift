@@ -243,3 +243,14 @@ class StoredRealtimeConfigTests: XCTestCase {
         XCTAssertEqual(nextLaunch.realtimeConfig.transport, .phoenix)
     }
 }
+
+class LogRedactionTests: XCTestCase {
+
+    func testCredentialEndpointsAreRedacted() {
+        for path in ["login_or_register", "auth/verify_identity_token", "refresh_user_token", "logout"] {
+            XCTAssertTrue(QiscusLogger.carriesCredentials(URL(string: "https://api.qiscus.com/api/v2/mobile/\(path)")), path)
+        }
+        XCTAssertFalse(QiscusLogger.carriesCredentials(URL(string: "https://api.qiscus.com/api/v2/mobile/sync")))
+        XCTAssertFalse(QiscusLogger.carriesCredentials(nil))
+    }
+}
