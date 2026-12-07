@@ -673,6 +673,10 @@ public class QiscusCore: NSObject {
     /// - Parameter completion: @escaping with Optional(QNonce) and String Optional(error)
     @available(*, deprecated, message: "will soon become unavailable.")
     public func getNonce(onSuccess: @escaping (QNonce) -> Void, onError: @escaping (QError) -> Void) {
+        // logged in but clearUser()/logout() was never called: clear the previous session first
+        if self.hasSetupUser() {
+            self.flowLogOut()
+        }
         if config.appID == nil {
             fatalError("You need to set App ID")
         }
@@ -685,6 +689,10 @@ public class QiscusCore: NSObject {
     ///
     /// - Parameter completion: @escaping with Optional(QNonce) and String Optional(error)
     public func getJWTNonce(onSuccess: @escaping (QNonce) -> Void, onError: @escaping (QError) -> Void) {
+        // logged in but clearUser()/logout() was never called: clear the previous session first
+        if self.hasSetupUser() {
+            self.flowLogOut()
+        }
         if self.config.appID == nil {
             fatalError("You need to set App ID")
         }
@@ -698,6 +706,10 @@ public class QiscusCore: NSObject {
     ///
     @available(*, deprecated, message: "will soon become unavailable.")
     public func loginOrRegister(userID: String, userKey: String, username: String? = nil, avatarURL: URL? = nil, extras: [String:Any]? = nil, onSuccess: @escaping (QAccount) -> Void, onError: @escaping (QError) -> Void) {
+        // logged in but clearUser()/logout() was never called: clear the previous session first
+        if self.hasSetupUser() {
+            self.flowLogOut()
+        }
         if config.appID == nil {
             fatalError("You need to set App ID")
         }
@@ -718,6 +730,10 @@ public class QiscusCore: NSObject {
     /// - parameter completion          : The code to be executed once the request has finished, also give a user object and error.
     ///
     public func setUser(userId: String, userKey: String, username: String? = nil, avatarURL: URL? = nil, extras: [String:Any]? = nil, onSuccess: @escaping (QAccount) -> Void, onError: @escaping (QError) -> Void) {
+        // logged in but clearUser()/logout() was never called: clear the previous session first
+        if self.hasSetupUser() {
+            self.flowLogOut()
+        }
         if config.appID == nil {
             fatalError("You need to set App ID")
         }
