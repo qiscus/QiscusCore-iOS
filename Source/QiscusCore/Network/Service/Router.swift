@@ -38,7 +38,8 @@ struct QiscusRequestSession {
     static let tokenHeader = "QISCUS-SDK-TOKEN"
     static let userIdHeader = "QISCUS-SDK-USER-ID"
 
-    /// `Router.sessionEndedError()`: callers that save or resend (message send) drop the request.
+    /// `Router.sessionEndedError()`: lets a caller that saves or resends (message send) tell
+    /// "not sent, its session ended" from a network error.
     static let endedErrorDomain = "com.qiscus.router"
     static let endedErrorCode = 4011
 

@@ -134,6 +134,7 @@ extension NewQiscusCore {
                 self.qiscusCore?.sendTracker.end(_comment.uniqueId, transientFailure: false)
                 if self.senderLoggedOut(senderId) {
                     // sent, but its user logged out meanwhile: not saved into the next session
+                    commentResult.status = .sent
                     onSuccess(commentResult)
                     return
                 }
@@ -251,6 +252,7 @@ extension NewQiscusCore {
                 self.qiscusCore?.sendTracker.end(_comment.uniqueId, transientFailure: false)
                 if self.senderLoggedOut(senderId) {
                     // sent, but its user logged out meanwhile: not saved into the next session
+                    commentResult.status = .sent
                     onSuccess(commentResult)
                     return
                 }

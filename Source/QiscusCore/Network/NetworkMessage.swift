@@ -114,7 +114,7 @@ extension NetworkManager {
         commentRouter.request(.postComment(topicId: roomId, type: type, message: message, payload: payload, extras: extras, uniqueTempId: uniqueTempId)) { (data, response, error) in
             guard let response = response as? HTTPURLResponse else {
                 // no answer (offline, timeout): sent again later. Not sent because the user's
-                // session ended first: dropped (it must not be resent as the next user).
+                // session ended first: .sessionEnded (sendMessage decides, see SendFailureKind).
                 let kind: SendFailureKind = QiscusRequestSession.isSessionEndedError(error) ? .sessionEnded : .transient
                 completion(nil, error?.localizedDescription ?? "Please check your network connection.", kind)
                 return
