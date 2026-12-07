@@ -246,6 +246,20 @@ extension QChatRoomStorage {
         return results
     }
     
+    func find(limit : Int, offset : Int) -> [QChatRoom]? {
+        guard let context = self.qiscusCore?.initDB.persistenStore.context else { return nil }
+        var results : [QChatRoom]?
+        context.performAndWait {
+            guard let rooms = roomStore.find(limit: limit, offset: offset) else { return }
+            var mapped = [QChatRoom]()
+            for r in rooms {
+                mapped.append(map(r))
+            }
+            results = mapped
+        }
+        return results
+    }
+    
     func clearDB() {
         roomStore.clear()
         self.qiscusCore?.qiscusLogger.debugDBPrint("delete all rooms from DB")

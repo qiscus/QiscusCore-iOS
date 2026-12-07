@@ -201,6 +201,10 @@ public class QChatRoomDB {
         
     }
     
+    public func findChatRooms(limit : Int = 10, offset: Int = 0) -> [QChatRoom]? {
+        return room.find(limit : limit, offset : offset)
+    }
+    
 }
 
 public class QMessageDB {

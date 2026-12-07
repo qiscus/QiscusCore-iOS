@@ -77,6 +77,20 @@ extension Room {
         }
     }
     
+    func find(limit : Int, offset : Int) -> [Room]? {
+        let fetchRequest:NSFetchRequest<Room> = Room.fetchRequest()
+        fetchRequest.fetchLimit = limit
+        fetchRequest.fetchOffset = offset
+        // skip placeholder rows without id (e.g. the core's roomPersistens handle)
+        fetchRequest.predicate = NSPredicate(format: "id != nil AND id != ''")
+        fetchRequest.sortDescriptors = [NSSortDescriptor(keyPath: \Room.lastCommentId, ascending: false)]
+        do {
+            return try  self.qiscusDatabase.persistenStore.context.fetch(fetchRequest)
+        } catch  {
+            return nil
+        }
+    }
+    
     /// Clear all member data
     func clear() {
         let context = qiscusDatabase.persistenStore.context
