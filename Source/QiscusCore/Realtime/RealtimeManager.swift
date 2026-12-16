@@ -16,6 +16,12 @@ typealias _roomTyping = (RoomTyping) -> Void
 class RealtimeManager {
     static var shared : RealtimeManager = RealtimeManager()
     private var client : QiscusRealtime? = nil
+    // the id in the user topics (<id>/c, /n, /update) this client subscribed: what to unsubscribe,
+    // also after realtime_id or the token changed; nil when none (transportLock)
+    private var subscribedUserTopicId: String? = nil
+    // the MQTT connect started last reached connected (transportLock): a per-user login that never
+    // did was refused, so the next connect asks mqtt_config again
+    private var mqttConnectedSinceConnect: Bool = true
     private var pendingSubscribeTopic : [RealtimeSubscribeEndpoint] = [RealtimeSubscribeEndpoint]()
     // Serializes all access to `pendingSubscribeTopic` to prevent concurrent
     // mutation crashes (e.g. resumePendingSubscribeTopic iterating while
@@ -379,11 +385,17 @@ class RealtimeManager {
             return
         }
         
+        if !QiscusCore.defaultRealtimeIdMqtt.isEmpty && QiscusCore.mqttLoginToken != password {
+            // a per-user login belongs to one user token: a new token needs a new mqtt_config
+            QiscusCore.clearPerUserMqttLogin()
+        }
         if QiscusCore.defaultUserMqtt.isEmpty == true || QiscusCore.defaultPassMqtt.isEmpty == true {
             //active this code if api is ready
             QiscusCore.network.getMqtt { mqttData in
                 QiscusCore.defaultUserMqtt = mqttData.usernameMQTT
                 QiscusCore.defaultPassMqtt = mqttData.passwordMQTT
+                QiscusCore.defaultRealtimeIdMqtt = mqttData.realtimeId
+                QiscusCore.mqttLoginToken = mqttData.realtimeId.isEmpty ? "" : password
                 self.subsribeAndConnect(clientRealtime: c, usernameSDK: username, passwordSDK: password, usernameMQTT: mqttData.usernameMQTT, passwordMQTT: mqttData.passwordMQTT)
             } onError: { error in
                 self.subsribeAndConnect(clientRealtime: c, usernameSDK: username, passwordSDK: password, usernameMQTT: QiscusCore.defaultUserMqtt, passwordMQTT: QiscusCore.defaultPassMqtt)
@@ -401,14 +413,17 @@ class RealtimeManager {
         if QiscusCore.enableRealtime == true{
             // in `both` mode Phoenix receives these, MQTT only keeps presence and custom events
             if currentCapabilities.mqttReceivesMessages {
-                self.appendPendingSubscribeTopic(.comment(token: passwordSDK))
-                self.appendPendingSubscribeTopic(.updateComment(token: passwordSDK))
-                self.appendPendingSubscribeTopic(.notification(token: passwordSDK))
+                let topicId = userTopicId(token: passwordSDK)
+                locked { subscribedUserTopicId = topicId }
+                self.appendPendingSubscribeTopic(.comment(token: topicId))
+                self.appendPendingSubscribeTopic(.updateComment(token: topicId))
+                self.appendPendingSubscribeTopic(.notification(token: topicId))
             }
 
             if ConfigManager.shared.isEnableDisableRealtimeManually == true {
                 mqttAsync {
                     if clientRealtime.isConnect == false {
+                        self.locked { self.mqttConnectedSinceConnect = false }
                         clientRealtime.connect(usernameSDK: usernameSDK, passwordSDK: passwordSDK, usernameMQTT: usernameMQTT, passwordMQTT: passwordMQTT, delegate: self)
                     }
                 }
@@ -427,13 +442,43 @@ class RealtimeManager {
 
         if let user = QiscusCore.getUserData() {
             if ConfigManager.shared.isEnableDisableRealtimeManually == true {
+                let topicId: String = locked {
+                    let id = subscribedUserTopicId
+                    subscribedUserTopicId = nil
+                    return id
+                } ?? userTopicId(token: user.token)
                 mqttAsync {
-                    c.unsubscribe(endpoint: .comment(token: user.token))
-                    c.unsubscribe(endpoint: .updateComment(token: user.token))
-                    c.unsubscribe(endpoint: .notification(token: user.token))
+                    c.unsubscribe(endpoint: .comment(token: topicId))
+                    c.unsubscribe(endpoint: .updateComment(token: topicId))
+                    c.unsubscribe(endpoint: .notification(token: topicId))
                 }
             }
         }
+    }
+
+    /// The id in the user topics: realtime_id from mqtt_config (modes "both" and "new"), else the
+    /// user token (mode "old", and when mqtt_config could not be read).
+    private func userTopicId(token: String) -> String {
+        let realtimeId = QiscusCore.defaultRealtimeIdMqtt
+        return realtimeId.isEmpty ? token : realtimeId
+    }
+
+    /// The user token changed while MQTT is logged in with the old token's per-user login: the
+    /// broker refuses that login and realtime_id is new. Disconnecting hands over to the reconnect
+    /// in disconnect(withError:), whose connectMQTT asks mqtt_config again (the login is empty now).
+    private func reconnectMQTTWithNewLogin(client c: QiscusRealtime) {
+        QiscusLogger.debugPrint("New user token: connecting MQTT again with a new login")
+        QiscusCore.clearPerUserMqttLogin()
+        locked { subscribedUserTopicId = nil }
+        pendingSubscribeTopicLock.lock()
+        pendingSubscribeTopic.removeAll { topic in
+            switch topic {
+            case .comment, .updateComment, .notification: return true
+            default: return false
+            }
+        }
+        pendingSubscribeTopicLock.unlock()
+        mqttAsync { c.disconnect() }
     }
 
     func subcribeCommentUpdateComemntNotification(){
@@ -444,16 +489,22 @@ class RealtimeManager {
 
         if let user = QiscusCore.getUserData() {
             if ConfigManager.shared.isEnableDisableRealtimeManually == true {
-                if !mqttSync({ c.subscribe(endpoint: .comment(token: user.token)) }) {
-                    self.appendPendingSubscribeTopic(.comment(token: user.token))
+                if !QiscusCore.defaultRealtimeIdMqtt.isEmpty && QiscusCore.mqttLoginToken != user.token {
+                    reconnectMQTTWithNewLogin(client: c)
+                    return
+                }
+                let topicId = userTopicId(token: user.token)
+                locked { subscribedUserTopicId = topicId }
+                if !mqttSync({ c.subscribe(endpoint: .comment(token: topicId)) }) {
+                    self.appendPendingSubscribeTopic(.comment(token: topicId))
                 }
 
-                if !mqttSync({ c.subscribe(endpoint: .updateComment(token: user.token)) }) {
-                    self.appendPendingSubscribeTopic(.updateComment(token: user.token))
+                if !mqttSync({ c.subscribe(endpoint: .updateComment(token: topicId)) }) {
+                    self.appendPendingSubscribeTopic(.updateComment(token: topicId))
                 }
 
-                if !mqttSync({ c.subscribe(endpoint: .notification(token: user.token)) }) {
-                    self.appendPendingSubscribeTopic(.notification(token: user.token))
+                if !mqttSync({ c.subscribe(endpoint: .notification(token: topicId)) }) {
+                    self.appendPendingSubscribeTopic(.notification(token: topicId))
                 }
             }
         }
@@ -1328,6 +1379,9 @@ extension RealtimeManager: QiscusRealtimeDelegate {
         let caps = currentCapabilities
         // stale callback from MQTT after the mode moved to phoenix only
         guard caps.connectsMQTT else { return }
+        if state == .connected {
+            locked { mqttConnectedSinceConnect = true }
+        }
         if caps.connectsPhoenix {
             // `both`: Phoenix owns the reported connection state, MQTT only keeps presence and custom events
             QiscusLogger.debugPrint("Qiscus MQTT (presence/events) connection state \(state.rawValue)")
@@ -1470,6 +1524,16 @@ extension RealtimeManager: QiscusRealtimeDelegate {
         let caps = currentCapabilities
         // stale callback from MQTT after the mode moved to phoenix only
         guard caps.connectsMQTT else { return }
+        let neverConnected: Bool = locked {
+            let never = !mqttConnectedSinceConnect
+            mqttConnectedSinceConnect = true
+            return never
+        }
+        if neverConnected && QiscusCore.clearPerUserMqttLogin() {
+            // the broker refused the per-user login (the token was reset): the reconnect below
+            // asks mqtt_config for a new one
+            QiscusLogger.debugPrint("MQTT login refused: asking mqtt_config again on the next connect")
+        }
         // in `both` mode Phoenix owns the reported state, MQTT only retries its own connection
         if !caps.connectsPhoenix {
             notifyDisconnected(withError: err, module: "MQTT")
@@ -1790,7 +1854,8 @@ extension RealtimeManager {
         }
         var tokens = Set<String>()
         if let token = QiscusCore.getUserData()?.token, !token.isEmpty {
-            tokens.insert(token)
+            // the id the user topics use: realtime_id, or the token (mode "old")
+            tokens.insert(locked { subscribedUserTopicId } ?? userTopicId(token: token))
         }
         return MQTTMessageTopics(tokens: tokens, roomIds: roomIds, typingRoomIds: Set(roomTypings.keys))
     }

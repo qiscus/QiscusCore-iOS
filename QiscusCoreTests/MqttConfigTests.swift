@@ -1,0 +1,71 @@
+//
+//  MqttConfigTests.swift
+//  QiscusCoreTests
+//
+//  mqtt_config in the three server modes (Halodoc MQTT per-user login, sdk-api 16 Dec 2026):
+//  "old" sends the shared login only, "both" adds realtime_id, "new" sends realtime_id and the
+//  user's own login. Plus the rule that forgets a per-user login (and only that one).
+//
+
+import XCTest
+import SwiftyJSON
+@testable import QiscusCore
+
+class MqttConfigTests: XCTestCase {
+
+    private func model(_ results: String) -> MQTTModel {
+        return UserApiResponse.getMQTTData(from: JSON(parseJSON: results))
+    }
+
+    override func tearDown() {
+        QiscusCore.defaultUserMqtt = ""
+        QiscusCore.defaultPassMqtt = ""
+        QiscusCore.defaultRealtimeIdMqtt = ""
+        QiscusCore.mqttLoginToken = ""
+        super.tearDown()
+    }
+
+    func testOldModeHasNoRealtimeId() {
+        let m = model("{\"url\":\"ssl://mqtt.example.com:1885\",\"username\":\"shared\",\"password\":\"p1\"}")
+        XCTAssertEqual(m.usernameMQTT, "shared")
+        XCTAssertEqual(m.passwordMQTT, "p1")
+        XCTAssertEqual(m.realtimeId, "")
+    }
+
+    func testBothAndNewModesCarryRealtimeId() {
+        let both = model("{\"username\":\"shared\",\"password\":\"p1\",\"realtime_id\":\"0b6f1c2e-7d4a-4c1e-9a55-2f0e8d1b3c77\"}")
+        XCTAssertEqual(both.usernameMQTT, "shared")
+        XCTAssertEqual(both.realtimeId, "0b6f1c2e-7d4a-4c1e-9a55-2f0e8d1b3c77")
+
+        let fresh = model("{\"url\":\"ssl://mqtt.example.com:1885\",\"realtime_id\":\"rt-42\",\"username\":\"user-login\",\"password\":\"user-secret\"}")
+        XCTAssertEqual(fresh.usernameMQTT, "user-login")
+        XCTAssertEqual(fresh.passwordMQTT, "user-secret")
+        XCTAssertEqual(fresh.realtimeId, "rt-42")
+    }
+
+    func testNullOrWrongTypedRealtimeIdIsIgnored() {
+        XCTAssertEqual(model("{\"realtime_id\":null}").realtimeId, "")
+        XCTAssertEqual(model("{\"realtime_id\":{\"a\":1}}").realtimeId, "")
+        XCTAssertEqual(model("{\"realtime_id\":\"  \"}").realtimeId, "")
+    }
+
+    func testClearForgetsOnlyAPerUserLogin() {
+        // mode "old" (or a login the app set itself): kept
+        QiscusCore.defaultUserMqtt = "shared"
+        QiscusCore.defaultPassMqtt = "p1"
+        XCTAssertFalse(QiscusCore.clearPerUserMqttLogin())
+        XCTAssertEqual(QiscusCore.defaultUserMqtt, "shared")
+        XCTAssertEqual(QiscusCore.defaultPassMqtt, "p1")
+
+        // per-user login: forgotten, so the next connect asks mqtt_config again
+        QiscusCore.defaultUserMqtt = "user-login"
+        QiscusCore.defaultPassMqtt = "user-secret"
+        QiscusCore.defaultRealtimeIdMqtt = "rt-42"
+        QiscusCore.mqttLoginToken = "token-1"
+        XCTAssertTrue(QiscusCore.clearPerUserMqttLogin())
+        XCTAssertEqual(QiscusCore.defaultUserMqtt, "")
+        XCTAssertEqual(QiscusCore.defaultPassMqtt, "")
+        XCTAssertEqual(QiscusCore.defaultRealtimeIdMqtt, "")
+        XCTAssertEqual(QiscusCore.mqttLoginToken, "")
+    }
+}
