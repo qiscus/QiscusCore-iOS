@@ -22,6 +22,10 @@ class RealtimeManager {
     // the MQTT connect started last reached connected (transportLock): a per-user login that never
     // did was refused, so the next connect asks mqtt_config again
     private var mqttConnectedSinceConnect: Bool = true
+    /// realtime_id and user token of the per-user login the MQTT client last connected with
+    /// ("" = token topics / shared login), so the user topics always match that login
+    private var connectionRealtimeId: String = ""
+    private var connectionLoginToken: String = ""
     private var pendingSubscribeTopic : [RealtimeSubscribeEndpoint] = [RealtimeSubscribeEndpoint]()
     // Serializes all access to `pendingSubscribeTopic` to prevent concurrent
     // mutation crashes (e.g. resumePendingSubscribeTopic iterating while
@@ -258,6 +262,9 @@ class RealtimeManager {
             // the next user's MQTT never had these topics
             heldMQTTMessageTopics = nil
             lastPhoenixEventReportAt = nil
+            subscribedUserTopicId = nil
+            connectionRealtimeId = ""
+            connectionLoginToken = ""
         }
         // read on the main queue by the realtime callbacks
         mqttSync {
@@ -385,6 +392,14 @@ class RealtimeManager {
             return
         }
         
+        let (connectedRealtimeId, connectedLoginToken) = locked { (connectionRealtimeId, connectionLoginToken) }
+        if RealtimeManagerRules.needsNewMQTTLogin(connectionRealtimeId: connectedRealtimeId, connectionLoginToken: connectedLoginToken, token: password)
+            && mqttSync({ c.isConnect }) {
+            // still logged in with the old token's per-user login: reconnect, which asks
+            // mqtt_config again, instead of subscribing the new token on the old login
+            reconnectMQTTWithNewLogin(client: c)
+            return
+        }
         if !QiscusCore.defaultRealtimeIdMqtt.isEmpty && QiscusCore.mqttLoginToken != password {
             // a per-user login belongs to one user token: a new token needs a new mqtt_config
             QiscusCore.clearPerUserMqttLogin()
@@ -396,16 +411,16 @@ class RealtimeManager {
                 QiscusCore.defaultPassMqtt = mqttData.passwordMQTT
                 QiscusCore.defaultRealtimeIdMqtt = mqttData.realtimeId
                 QiscusCore.mqttLoginToken = mqttData.realtimeId.isEmpty ? "" : password
-                self.subsribeAndConnect(clientRealtime: c, usernameSDK: username, passwordSDK: password, usernameMQTT: mqttData.usernameMQTT, passwordMQTT: mqttData.passwordMQTT)
+                self.subsribeAndConnect(clientRealtime: c, usernameSDK: username, passwordSDK: password, usernameMQTT: mqttData.usernameMQTT, passwordMQTT: mqttData.passwordMQTT, realtimeId: mqttData.realtimeId)
             } onError: { error in
-                self.subsribeAndConnect(clientRealtime: c, usernameSDK: username, passwordSDK: password, usernameMQTT: QiscusCore.defaultUserMqtt, passwordMQTT: QiscusCore.defaultPassMqtt)
+                self.subsribeAndConnect(clientRealtime: c, usernameSDK: username, passwordSDK: password, usernameMQTT: QiscusCore.defaultUserMqtt, passwordMQTT: QiscusCore.defaultPassMqtt, realtimeId: QiscusCore.defaultRealtimeIdMqtt)
             }
         }else{
-            self.subsribeAndConnect(clientRealtime: c, usernameSDK: username, passwordSDK: password, usernameMQTT: QiscusCore.defaultUserMqtt, passwordMQTT: QiscusCore.defaultPassMqtt)
+            self.subsribeAndConnect(clientRealtime: c, usernameSDK: username, passwordSDK: password, usernameMQTT: QiscusCore.defaultUserMqtt, passwordMQTT: QiscusCore.defaultPassMqtt, realtimeId: QiscusCore.defaultRealtimeIdMqtt)
         }
     }
     
-    private func subsribeAndConnect(clientRealtime : QiscusRealtime, usernameSDK : String, passwordSDK : String, usernameMQTT : String, passwordMQTT : String){
+    private func subsribeAndConnect(clientRealtime : QiscusRealtime, usernameSDK : String, passwordSDK : String, usernameMQTT : String, passwordMQTT : String, realtimeId: String){
         // late /mqtt_config answer after disconnect() / logout or after the mode left MQTT
         if stopped || !currentCapabilities.connectsMQTT {
             return
@@ -413,8 +428,11 @@ class RealtimeManager {
         if QiscusCore.enableRealtime == true{
             // in `both` mode Phoenix receives these, MQTT only keeps presence and custom events
             if currentCapabilities.mqttReceivesMessages {
-                let topicId = userTopicId(token: passwordSDK)
+                // the topic id of this login (one mqtt_config answer); user topics queued for an
+                // earlier id (another token, a refused login) are replaced
+                let topicId = RealtimeManagerRules.userTopicId(realtimeId: realtimeId, token: passwordSDK)
                 locked { subscribedUserTopicId = topicId }
+                removePendingUserTopics()
                 self.appendPendingSubscribeTopic(.comment(token: topicId))
                 self.appendPendingSubscribeTopic(.updateComment(token: topicId))
                 self.appendPendingSubscribeTopic(.notification(token: topicId))
@@ -423,7 +441,11 @@ class RealtimeManager {
             if ConfigManager.shared.isEnableDisableRealtimeManually == true {
                 mqttAsync {
                     if clientRealtime.isConnect == false {
-                        self.locked { self.mqttConnectedSinceConnect = false }
+                        self.locked {
+                            self.mqttConnectedSinceConnect = false
+                            self.connectionRealtimeId = realtimeId
+                            self.connectionLoginToken = realtimeId.isEmpty ? "" : passwordSDK
+                        }
                         clientRealtime.connect(usernameSDK: usernameSDK, passwordSDK: passwordSDK, usernameMQTT: usernameMQTT, passwordMQTT: passwordMQTT, delegate: self)
                     }
                 }
@@ -459,17 +481,12 @@ class RealtimeManager {
     /// The id in the user topics: realtime_id from mqtt_config (modes "both" and "new"), else the
     /// user token (mode "old", and when mqtt_config could not be read).
     private func userTopicId(token: String) -> String {
-        let realtimeId = QiscusCore.defaultRealtimeIdMqtt
-        return realtimeId.isEmpty ? token : realtimeId
+        return RealtimeManagerRules.userTopicId(realtimeId: locked { connectionRealtimeId }, token: token)
     }
 
-    /// The user token changed while MQTT is logged in with the old token's per-user login: the
-    /// broker refuses that login and realtime_id is new. Disconnecting hands over to the reconnect
-    /// in disconnect(withError:), whose connectMQTT asks mqtt_config again (the login is empty now).
-    private func reconnectMQTTWithNewLogin(client c: QiscusRealtime) {
-        QiscusLogger.debugPrint("New user token: connecting MQTT again with a new login")
-        QiscusCore.clearPerUserMqttLogin()
-        locked { subscribedUserTopicId = nil }
+    /// Drops the queued user topics (comment, update, notification), e.g. ones queued for an id
+    /// that is no longer the login's.
+    private func removePendingUserTopics() {
         pendingSubscribeTopicLock.lock()
         pendingSubscribeTopic.removeAll { topic in
             switch topic {
@@ -478,6 +495,20 @@ class RealtimeManager {
             }
         }
         pendingSubscribeTopicLock.unlock()
+    }
+
+    /// The user token changed while MQTT is logged in with the old token's per-user login: the
+    /// broker refuses that login and realtime_id is new. Disconnecting hands over to the reconnect
+    /// in disconnect(withError:), whose connectMQTT asks mqtt_config again (the login is empty now).
+    private func reconnectMQTTWithNewLogin(client c: QiscusRealtime) {
+        QiscusLogger.debugPrint("New user token: connecting MQTT again with a new login")
+        QiscusCore.clearPerUserMqttLogin()
+        locked {
+            subscribedUserTopicId = nil
+            connectionRealtimeId = ""
+            connectionLoginToken = ""
+        }
+        removePendingUserTopics()
         mqttAsync { c.disconnect() }
     }
 
@@ -489,7 +520,9 @@ class RealtimeManager {
 
         if let user = QiscusCore.getUserData() {
             if ConfigManager.shared.isEnableDisableRealtimeManually == true {
-                if !QiscusCore.defaultRealtimeIdMqtt.isEmpty && QiscusCore.mqttLoginToken != user.token {
+                let (connectedRealtimeId, connectedLoginToken) = locked { (connectionRealtimeId, connectionLoginToken) }
+                if RealtimeManagerRules.needsNewMQTTLogin(connectionRealtimeId: connectedRealtimeId, connectionLoginToken: connectedLoginToken, token: user.token) {
+                    // the client is logged in with the old token's per-user login
                     reconnectMQTTWithNewLogin(client: c)
                     return
                 }
@@ -1529,7 +1562,10 @@ extension RealtimeManager: QiscusRealtimeDelegate {
             mqttConnectedSinceConnect = true
             return never
         }
-        if neverConnected && QiscusCore.clearPerUserMqttLogin() {
+        // a refused CONNACK closes the socket locally without an error; a network / TLS / DNS
+        // failure always carries one and keeps the login
+        if RealtimeManagerRules.mqttLoginRefused(neverConnected: neverConnected, error: err)
+            && QiscusCore.clearPerUserMqttLogin() {
             // the broker refused the per-user login (the token was reset): the reconnect below
             // asks mqtt_config for a new one
             QiscusLogger.debugPrint("MQTT login refused: asking mqtt_config again on the next connect")
@@ -2231,6 +2267,25 @@ enum RealtimeManagerRules {
 
     /// MQTT reconnect attempts after a disconnect before giving up (unchanged from mqtt mode).
     static let maxMQTTReconnectAttempts = 20
+
+    /// The id in the user topics (comment, update, notification): the login's realtime_id, else
+    /// the user token (mode "old", or a login without realtime_id).
+    static func userTopicId(realtimeId: String, token: String) -> String {
+        return realtimeId.isEmpty ? token : realtimeId
+    }
+
+    /// The MQTT client is logged in with a per-user login of another user token: it must connect
+    /// again with a new mqtt_config login before the user topics are subscribed.
+    static func needsNewMQTTLogin(connectionRealtimeId: String, connectionLoginToken: String, token: String) -> Bool {
+        return !connectionRealtimeId.isEmpty && connectionLoginToken != token
+    }
+
+    /// The broker refused the login: the client never reached connected since its last connect
+    /// and the socket closed without an error (CocoaMQTT closes locally on a refused CONNACK; a
+    /// network / TLS / DNS failure carries an error).
+    static func mqttLoginRefused(neverConnected: Bool, error: Error?) -> Bool {
+        return neverConnected && error == nil
+    }
 
     /// What isOnline does with a presence publish.
     enum PresenceAction: Equatable {

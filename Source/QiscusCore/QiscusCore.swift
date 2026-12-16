@@ -28,7 +28,7 @@ public class QiscusCore: NSObject {
     public static var defaultUserMqtt: String = ""
     public static var defaultPassMqtt: String = ""
     /// The user's MQTT topic id from mqtt_config (realtime_id), empty when the server sends none.
-    public static var defaultRealtimeIdMqtt: String = ""
+    public internal(set) static var defaultRealtimeIdMqtt: String = ""
     /// The user token a per-user MQTT login (one with realtime_id) belongs to.
     static var mqttLoginToken: String = ""
 

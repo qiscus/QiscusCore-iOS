@@ -68,4 +68,28 @@ class MqttConfigTests: XCTestCase {
         XCTAssertEqual(QiscusCore.defaultRealtimeIdMqtt, "")
         XCTAssertEqual(QiscusCore.mqttLoginToken, "")
     }
+
+    // MARK: - RealtimeManagerRules (user topic id, new login, refused login)
+
+    func testUserTopicIdUsesRealtimeIdElseToken() {
+        XCTAssertEqual(RealtimeManagerRules.userTopicId(realtimeId: "rt-42", token: "tok"), "rt-42")
+        XCTAssertEqual(RealtimeManagerRules.userTopicId(realtimeId: "", token: "tok"), "tok")
+    }
+
+    func testNewTokenOnPerUserLoginNeedsNewLogin() {
+        XCTAssertTrue(RealtimeManagerRules.needsNewMQTTLogin(connectionRealtimeId: "rt-1", connectionLoginToken: "tok-1", token: "tok-2"))
+        XCTAssertFalse(RealtimeManagerRules.needsNewMQTTLogin(connectionRealtimeId: "rt-1", connectionLoginToken: "tok-1", token: "tok-1"))
+    }
+
+    func testSharedLoginNeverNeedsNewLoginOnTokenChange() {
+        // mode "old" / a login the app set: no realtime_id, the login is not tied to the token
+        XCTAssertFalse(RealtimeManagerRules.needsNewMQTTLogin(connectionRealtimeId: "", connectionLoginToken: "", token: "tok-2"))
+    }
+
+    func testOnlyAnErrorlessCloseBeforeConnectedIsARefusedLogin() {
+        struct NetworkDown: Error {}
+        XCTAssertTrue(RealtimeManagerRules.mqttLoginRefused(neverConnected: true, error: nil))
+        XCTAssertFalse(RealtimeManagerRules.mqttLoginRefused(neverConnected: true, error: NetworkDown()))
+        XCTAssertFalse(RealtimeManagerRules.mqttLoginRefused(neverConnected: false, error: nil))
+    }
 }
