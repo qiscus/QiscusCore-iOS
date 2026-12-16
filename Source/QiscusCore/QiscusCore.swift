@@ -11,7 +11,7 @@ import UIKit
 import QiscusRealtime
 
 public class QiscusCore: NSObject {
-    public static let qiscusCoreVersionNumber:String = "1.15.0"
+    public static let qiscusCoreVersionNumber:String = "1.16.0"
     class var bundle:Bundle{
         get{
             let podBundle = Bundle(for: QiscusCore.self)
@@ -27,6 +27,24 @@ public class QiscusCore: NSObject {
     public static var defaultRealtimeURL: String = "realtime-jogja.qiscus.com"
     public static var defaultUserMqtt: String = ""
     public static var defaultPassMqtt: String = ""
+    /// The user's MQTT topic id from mqtt_config (realtime_id), empty when the server sends none.
+    public internal(set) static var defaultRealtimeIdMqtt: String = ""
+    /// The user token a per-user MQTT login (one with realtime_id) belongs to.
+    static var mqttLoginToken: String = ""
+
+    /// Forgets an MQTT login that belongs to one user token (mqtt_config sent a realtime_id), so the
+    /// next connect asks mqtt_config again: after the token changes the broker refuses the old login
+    /// and realtime_id changes too. A login without realtime_id (mode "old": the app's shared
+    /// account, or one the app set itself) is kept, as before.
+    @discardableResult
+    static func clearPerUserMqttLogin() -> Bool {
+        if defaultRealtimeIdMqtt.isEmpty { return false }
+        defaultUserMqtt = ""
+        defaultPassMqtt = ""
+        defaultRealtimeIdMqtt = ""
+        mqttLoginToken = ""
+        return true
+    }
     
     public static let shared    : QiscusCore            = QiscusCore()
     private static var config   : ConfigManager         = ConfigManager.shared
@@ -841,6 +859,8 @@ public class QiscusCore: NSObject {
         // realtime disconnect
         QiscusCore.defaultUserMqtt = ""
         QiscusCore.defaultPassMqtt = ""
+        QiscusCore.defaultRealtimeIdMqtt = ""
+        QiscusCore.mqttLoginToken = ""
         QiscusCore.realtime.disconnect()
         
         

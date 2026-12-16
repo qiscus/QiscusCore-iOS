@@ -35,6 +35,6 @@ let package = Package(
                 .product(name: "SwiftyJSON", package: "SwiftyJSON")],
             path: "QiscusCoreTests",
             exclude: ["Info.plist", "ConfigTests.swift", "QiscusCoreTests.swift"],
-            sources: ["RealtimeTransportTests.swift"]),
+            sources: ["RealtimeTransportTests.swift", "MqttConfigTests.swift"]),
     ]
 )

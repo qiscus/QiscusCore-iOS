@@ -25,6 +25,13 @@ enum RealtimeAPI {
         guard let path = url?.path else { return false }
         return path.hasSuffix(tokenPath) || path.hasSuffix(roomTokenPath)
     }
+
+    /// True for every response that carries realtime credentials and must never be logged: the
+    /// token endpoints and mqtt_config (the MQTT username / password, per user in mode "new").
+    static func isCredentialURL(_ url: URL?) -> Bool {
+        guard let path = url?.path else { return false }
+        return isTokenURL(url) || path.hasSuffix("/mqtt_config")
+    }
 }
 
 enum RealtimeTokenError: Error, LocalizedError {
