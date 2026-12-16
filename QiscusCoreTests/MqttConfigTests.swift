@@ -104,4 +104,11 @@ class MqttConfigTests: XCTestCase {
         XCTAssertFalse(RealtimeManagerRules.mqttLoginRefused(neverConnected: false, error: nil, failedConnects: 0))
         XCTAssertFalse(RealtimeManagerRules.mqttLoginRefused(neverConnected: false, error: remoteClose, failedConnects: 0))
     }
+
+    func testMqttConfigResponseIsNeverLogged() {
+        XCTAssertTrue(RealtimeAPI.isCredentialURL(URL(string: "https://api.qiscus.com/api/v2/mobile/mqtt_config")))
+        XCTAssertTrue(RealtimeAPI.isCredentialURL(URL(string: "https://api.qiscus.com/api/v2/mobile/realtime_token")))
+        XCTAssertFalse(RealtimeAPI.isCredentialURL(URL(string: "https://api.qiscus.com/api/v2/mobile/user_rooms")))
+        XCTAssertFalse(RealtimeAPI.isCredentialURL(nil))
+    }
 }

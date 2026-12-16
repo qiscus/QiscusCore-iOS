@@ -69,8 +69,8 @@ class QiscusLogger {
         
         let urlAsString = request.url?.absoluteString ?? ""
         var responseMessage = ""
-        if RealtimeAPI.isTokenURL(request.url) {
-            // realtime token endpoints: never log the token
+        if RealtimeAPI.isCredentialURL(request.url) {
+            // realtime tokens and the MQTT login are never logged
             responseMessage = "<redacted>"
         } else if let responseData = response {
             responseMessage = responseData.toJsonString()
