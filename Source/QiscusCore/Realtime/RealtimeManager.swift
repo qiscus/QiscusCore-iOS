@@ -395,12 +395,10 @@ class RealtimeManager {
             return
         }
         
-        let (connectedRealtimeId, connectedLoginToken, connectInFlight) = locked {
-            (connectionRealtimeId, connectionLoginToken, !mqttConnectedSinceConnect)
-        }
+        let (connectedRealtimeId, connectedLoginToken) = locked { (connectionRealtimeId, connectionLoginToken) }
         if RealtimeManagerRules.needsNewMQTTLogin(connectionRealtimeId: connectedRealtimeId, connectionLoginToken: connectedLoginToken, token: password)
-            && (connectInFlight || mqttSync({ c.isConnect })) {
-            // connected or connecting with the old token's per-user login: reconnect, which asks
+            && mqttSync({ c.isConnect }) {
+            // still logged in with the old token's per-user login: reconnect, which asks
             // mqtt_config again, instead of subscribing the new token on the old login
             reconnectMQTTWithNewLogin(client: c)
             return
