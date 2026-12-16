@@ -86,10 +86,22 @@ class MqttConfigTests: XCTestCase {
         XCTAssertFalse(RealtimeManagerRules.needsNewMQTTLogin(connectionRealtimeId: "", connectionLoginToken: "", token: "tok-2"))
     }
 
-    func testOnlyAnErrorlessCloseBeforeConnectedIsARefusedLogin() {
-        struct NetworkDown: Error {}
-        XCTAssertTrue(RealtimeManagerRules.mqttLoginRefused(neverConnected: true, error: nil))
-        XCTAssertFalse(RealtimeManagerRules.mqttLoginRefused(neverConnected: true, error: NetworkDown()))
-        XCTAssertFalse(RealtimeManagerRules.mqttLoginRefused(neverConnected: false, error: nil))
+    func testRefusedLoginBeforeConnected() {
+        let remoteClose = NSError(domain: "MGCDAsyncSocketErrorDomain", code: 7)
+        let remoteCloseOldFork = NSError(domain: "GCDAsyncSocketErrorDomain", code: 7)
+        let timeout = NSError(domain: "MGCDAsyncSocketErrorDomain", code: 3)
+        let unreachable = NSError(domain: NSPOSIXErrorDomain, code: 61)
+        // local close on a refused CONNACK (plain tcp)
+        XCTAssertTrue(RealtimeManagerRules.mqttLoginRefused(neverConnected: true, error: nil, failedConnects: 1))
+        // over TLS the broker's close can arrive first
+        XCTAssertTrue(RealtimeManagerRules.mqttLoginRefused(neverConnected: true, error: remoteClose, failedConnects: 1))
+        XCTAssertTrue(RealtimeManagerRules.mqttLoginRefused(neverConnected: true, error: remoteCloseOldFork, failedConnects: 1))
+        // one network failure keeps the login, the second in a row with the same login does not
+        XCTAssertFalse(RealtimeManagerRules.mqttLoginRefused(neverConnected: true, error: timeout, failedConnects: 1))
+        XCTAssertFalse(RealtimeManagerRules.mqttLoginRefused(neverConnected: true, error: unreachable, failedConnects: 1))
+        XCTAssertTrue(RealtimeManagerRules.mqttLoginRefused(neverConnected: true, error: timeout, failedConnects: 2))
+        // a drop after connected is never a refused login
+        XCTAssertFalse(RealtimeManagerRules.mqttLoginRefused(neverConnected: false, error: nil, failedConnects: 0))
+        XCTAssertFalse(RealtimeManagerRules.mqttLoginRefused(neverConnected: false, error: remoteClose, failedConnects: 0))
     }
 }
