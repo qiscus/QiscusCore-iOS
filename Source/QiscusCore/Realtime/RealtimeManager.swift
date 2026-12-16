@@ -410,12 +410,22 @@ class RealtimeManager {
         if QiscusCore.defaultUserMqtt.isEmpty == true || QiscusCore.defaultPassMqtt.isEmpty == true {
             //active this code if api is ready
             QiscusCore.network.getMqtt { mqttData in
+                // an answer asked for another token (logout then login of another user, or a
+                // token refresh meanwhile) must never log in or subscribe for the current user
+                guard self.mqttConfigAnswerIsCurrent(requestToken: password) else {
+                    self.askMqttConfigAgainIfSameUser(username: username, staleToken: password)
+                    return
+                }
                 QiscusCore.defaultUserMqtt = mqttData.usernameMQTT
                 QiscusCore.defaultPassMqtt = mqttData.passwordMQTT
                 QiscusCore.defaultRealtimeIdMqtt = mqttData.realtimeId
                 QiscusCore.mqttLoginToken = mqttData.realtimeId.isEmpty ? "" : password
                 self.subsribeAndConnect(clientRealtime: c, usernameSDK: username, passwordSDK: password, usernameMQTT: mqttData.usernameMQTT, passwordMQTT: mqttData.passwordMQTT, realtimeId: mqttData.realtimeId)
             } onError: { error in
+                guard self.mqttConfigAnswerIsCurrent(requestToken: password) else {
+                    self.askMqttConfigAgainIfSameUser(username: username, staleToken: password)
+                    return
+                }
                 self.subsribeAndConnect(clientRealtime: c, usernameSDK: username, passwordSDK: password, usernameMQTT: QiscusCore.defaultUserMqtt, passwordMQTT: QiscusCore.defaultPassMqtt, realtimeId: QiscusCore.defaultRealtimeIdMqtt)
             }
         }else{
@@ -423,6 +433,27 @@ class RealtimeManager {
         }
     }
     
+    /// The /mqtt_config answer belongs to the signed-in user's current token.
+    private func mqttConfigAnswerIsCurrent(requestToken: String) -> Bool {
+        return RealtimeManagerRules.mqttConfigAnswerIsCurrent(stopped: stopped,
+                                                              currentToken: QiscusCore.getUserData()?.token,
+                                                              requestToken: requestToken)
+    }
+
+    /// A dropped /mqtt_config answer of the same user (its token was refreshed meanwhile): ask
+    /// again with the current token, unless a newer answer already stored a login. Another
+    /// user's connect() asks for its own login.
+    private func askMqttConfigAgainIfSameUser(username: String, staleToken: String) {
+        let user = QiscusCore.getUserData()
+        guard !stopped,
+              RealtimeManagerRules.askMqttConfigAgain(currentEmail: user?.email, currentToken: user?.token,
+                                                      requestEmail: username, requestToken: staleToken,
+                                                      loginStored: !QiscusCore.defaultUserMqtt.isEmpty),
+              let user = user else { return }
+        QiscusLogger.debugPrint("mqtt_config answered for an older user token: asking again")
+        connectMQTT(username: user.email, password: user.token)
+    }
+
     private func subsribeAndConnect(clientRealtime : QiscusRealtime, usernameSDK : String, passwordSDK : String, usernameMQTT : String, passwordMQTT : String, realtimeId: String){
         // late /mqtt_config answer after disconnect() / logout or after the mode left MQTT
         if stopped || !currentCapabilities.connectsMQTT {
@@ -2280,6 +2311,21 @@ enum RealtimeManagerRules {
 
     /// MQTT reconnect attempts after a disconnect before giving up (unchanged from mqtt mode).
     static let maxMQTTReconnectAttempts = 20
+
+    /// A /mqtt_config answer may be used only while realtime is running for the token it was
+    /// asked with (an answer for user A that lands after logout and login of user B is dropped).
+    static func mqttConfigAnswerIsCurrent(stopped: Bool, currentToken: String?, requestToken: String) -> Bool {
+        guard !stopped, let currentToken = currentToken, !currentToken.isEmpty else { return false }
+        return currentToken == requestToken
+    }
+
+    /// After dropping an answer: ask again only for the same user with a new token, and only if
+    /// no newer answer stored a login yet.
+    static func askMqttConfigAgain(currentEmail: String?, currentToken: String?, requestEmail: String,
+                                   requestToken: String, loginStored: Bool) -> Bool {
+        guard let email = currentEmail, let token = currentToken, !token.isEmpty else { return false }
+        return email == requestEmail && token != requestToken && !loginStored
+    }
 
     /// The id in the user topics (comment, update, notification): the login's realtime_id, else
     /// the user token (mode "old", or a login without realtime_id).

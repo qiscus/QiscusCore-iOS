@@ -111,4 +111,24 @@ class MqttConfigTests: XCTestCase {
         XCTAssertFalse(RealtimeAPI.isCredentialURL(URL(string: "https://api.qiscus.com/api/v2/mobile/user_rooms")))
         XCTAssertFalse(RealtimeAPI.isCredentialURL(nil))
     }
+
+    func testMqttConfigAnswerForAnotherTokenIsDropped() {
+        XCTAssertTrue(RealtimeManagerRules.mqttConfigAnswerIsCurrent(stopped: false, currentToken: "tok-a", requestToken: "tok-a"))
+        // logout then login of user B before A's answer landed
+        XCTAssertFalse(RealtimeManagerRules.mqttConfigAnswerIsCurrent(stopped: false, currentToken: "tok-b", requestToken: "tok-a"))
+        // logged out / realtime stopped
+        XCTAssertFalse(RealtimeManagerRules.mqttConfigAnswerIsCurrent(stopped: false, currentToken: nil, requestToken: "tok-a"))
+        XCTAssertFalse(RealtimeManagerRules.mqttConfigAnswerIsCurrent(stopped: true, currentToken: "tok-a", requestToken: "tok-a"))
+    }
+
+    func testDroppedAnswerAsksAgainOnlyForTheSameUser() {
+        // token refreshed meanwhile: ask again with the new token
+        XCTAssertTrue(RealtimeManagerRules.askMqttConfigAgain(currentEmail: "a@x", currentToken: "tok-a2", requestEmail: "a@x", requestToken: "tok-a1", loginStored: false))
+        // a newer answer already stored a login
+        XCTAssertFalse(RealtimeManagerRules.askMqttConfigAgain(currentEmail: "a@x", currentToken: "tok-a2", requestEmail: "a@x", requestToken: "tok-a1", loginStored: true))
+        // another user: its own connect() asks
+        XCTAssertFalse(RealtimeManagerRules.askMqttConfigAgain(currentEmail: "b@x", currentToken: "tok-b", requestEmail: "a@x", requestToken: "tok-a1", loginStored: false))
+        // logged out
+        XCTAssertFalse(RealtimeManagerRules.askMqttConfigAgain(currentEmail: nil, currentToken: nil, requestEmail: "a@x", requestToken: "tok-a1", loginStored: false))
+    }
 }
